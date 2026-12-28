@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex, indexifembedded">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>0-2 데모: 2×2 행렬로 격자 옮기기</title>
+<style>
+  :root {
+    --bg: #1c1c1c;
+    --panel: #242424;
+    --line: #3a3a3a;
+    --text: #e6e6e6;
+    --muted: #a0a0a0;
+    --accent: #7fb2ff;
+    --i: #ff7b6b;      /* 첫째 열 = î가 가는 곳 */
+    --j: #6fd08c;      /* 둘째 열 = ĵ가 가는 곳 */
+    --v: #ffd36b;
+    --ok: #4fc3a1;
+    --bad: #ff7b6b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Segoe UI", sans-serif;
+  }
+  main { max-width: 960px; margin: 0 auto; padding: 16px 16px 48px; }
+  h1 { font-size: 20px; margin: 8px 0 4px; }
+  h2 { font-size: 16px; margin: 0 0 6px; }
+  p { margin: 4px 0; }
+  .muted { color: var(--muted); font-size: 13px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; margin-top: 12px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; font-size: 14px; }
+  .row label { display: inline-flex; gap: 6px; align-items: center; }
+  .mat { display: inline-grid; grid-template-columns: auto auto; gap: 4px 6px; padding: 4px 10px;
+    border-left: 2px solid #888; border-right: 2px solid #888; border-radius: 6px; }
+  .mat input, .vin input {
+    width: 66px; font: 14px ui-monospace, Menlo, monospace; color: var(--text); background: #1a1a1a;
+    border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px;
+  }
+  .mat input.c1 { border-color: var(--i); } .mat input.c2 { border-color: var(--j); }
+  button, select {
+    font: inherit; font-size: 14px; color: var(--text); background: #2b2b2b;
+    border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; cursor: pointer;
+  }
+  button:hover, select:hover { border-color: var(--accent); }
+  .presets { display: flex; flex-wrap: wrap; gap: 6px; }
+  .stage { position: relative; margin: 10px 0 6px; user-select: none; touch-action: none; aspect-ratio: 16 / 10; }
+  .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 4px; }
+  #gl { background: #121212; }
+  #ov.grab { cursor: grab; } #ov.grabbing { cursor: grabbing; }
+  .nogl { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; text-align: center; padding: 20px; color: #ff8a8a; }
+  .out { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; font: 13px ui-monospace, Menlo, monospace; margin-top: 6px; }
+  .out dt { color: var(--muted); }
+  .out dd { margin: 0; overflow-wrap: anywhere; }
+  .ci { color: var(--i); } .cj { color: var(--j); } .cv { color: var(--v); } .ok { color: var(--ok); } .bad { color: var(--bad); }
+  code { font: 13px ui-monospace, Menlo, monospace; background: #1a1a1a; padding: 1px 5px; border-radius: 4px; }
+  @media (max-width: 560px) { .out { grid-template-columns: 1fr; } .out dt { margin-top: 6px; } .stage { aspect-ratio: 1 / 1; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>2×2 행렬로 격자 옮기기</h1>
+  <p class="muted">프레임 해부 0-2 「그래픽스를 위한 선형대수」 데모.
+    행렬의 <b class="ci">첫째 열</b>은 x축 단위 벡터 î가, <b class="cj">둘째 열</b>은 y축 단위 벡터 ĵ가 옮겨 간 곳이다.
+    화살표 끝을 끌거나 행렬 칸에 숫자를 넣으면 격자 전체가 따라 움직인다. 격자는 WebGL2 정점 셰이더가 <code>uM * aPos</code>로 옮긴다.</p>
+
+  <section>
+    <div class="row">
+      <span>M =</span>
+      <span class="mat" role="group" aria-label="2×2 행렬 M (수학 표기, 위가 첫째 행)">
+        <input id="m00" class="c1" type="number" step="0.1" aria-label="1행 1열">
+        <input id="m01" class="c2" type="number" step="0.1" aria-label="1행 2열">
+        <input id="m10" class="c1" type="number" step="0.1" aria-label="2행 1열">
+        <input id="m11" class="c2" type="number" step="0.1" aria-label="2행 2열">
+      </span>
+      <label>단위 행렬 → M <input type="range" id="t" min="0" max="1" step="0.01" value="1"></label>
+      <button id="play">처음부터 재생</button>
+    </div>
+    <div class="presets" style="margin-top:8px">
+      <button data-m="1,0,0,1">단위 행렬</button>
+      <button data-m="2,-1,1,1">본문 예제</button>
+      <button data-rot="30">회전 30°</button>
+      <button data-m="0,-1,1,0">회전 90°</button>
+      <button data-m="2,0,0,1">x만 2배</button>
+      <button data-m="1,1,0,1">전단</button>
+      <button data-m="-1,0,0,1">좌우 반사</button>
+      <button data-m="1,0.5,2,1">납작하게(det 0)</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <label><input type="checkbox" id="show-v"> 벡터 v 조합 보기</label>
+      <span class="vin">v = ( <input id="vx" type="number" step="0.5" value="3" aria-label="v의 x 성분"> , <input id="vy" type="number" step="0.5" value="2" aria-label="v의 y 성분"> )</span>
+      <label><input type="checkbox" id="show-n"> 법선 옮기기</label>
+      <label><input type="checkbox" id="wrong"> 실수: 행 우선 배열로 보내기</label>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <span><b>곱 순서</b></span>
+      <label>A <select id="selA"></select></label>
+      <label>B <select id="selB"></select></label>
+      <button id="playAB">AB 재생 (B 먼저)</button>
+      <button id="playBA">BA 재생 (A 먼저)</button>
+    </div>
+    <p class="muted" id="prodtext"></p>
+    <div class="stage">
+      <canvas id="gl" aria-hidden="true"></canvas>
+      <canvas id="ov" aria-label="2×2 행렬로 변형된 격자. 빨강과 초록 화살표 끝을 끌어 행렬의 열을 바꿀 수 있다."></canvas>
+      <div class="nogl" id="nogl"></div>
+    </div>
+    <dl class="out" id="out" aria-live="polite"></dl>
+  </section>
+
+  <section>
+    <p class="muted"><b>읽는 법.</b> 흐린 회색 격자가 원래 공간, 파란 격자가 M으로 옮긴 공간이다. 칠한 사각형은 단위 정사각형이 옮겨 간 모양으로,
+      넓이가 |det M|이다. 초록이면 det &gt; 0, 빨강이면 det &lt; 0(뒤집힘)이다. 안의 글자 F가 거울에 비친 모양이 되는지 보자.</p>
+    <p class="muted"><b>곱 순서.</b> 열벡터 관례에서 <code>(AB)v = A(Bv)</code>이므로 오른쪽 행렬이 먼저 적용된다. 재생 버튼은 B를 먼저 적용한 모양을 거쳐 AB에 도착하는 과정을 단계별로 보여 준다.</p>
+    <p class="muted"><b>법선 옮기기.</b> 노란 선분은 접선 t = (1, 1) 방향의 표면이고, 원래 법선은 n = (1, −1)/√2다.
+      M으로 옮긴 표면 위에 <span class="bad">M n</span>(빨강 점선)과 <span class="ok">(M⁻¹)ᵀ n</span>(초록)을 같은 길이로 그렸다. “x만 2배”나 전단을 고르면 빨강만 기운다.</p>
+    <p class="muted"><b>실수: 행 우선 배열로 보내기.</b> 수학 표기 순서 [a, b, c, d]를 그대로 <code>uniformMatrix2fv</code>에 넘긴다. GPU는 이 배열을 열 우선으로 읽으므로 격자는 Mᵀ로 움직이고,
+      CPU가 계산한 빨강·초록 화살표와 어긋난다. 회전 30°에서 켜 보면 격자가 반대로 돈다.</p>
+  </section>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+// ---------- 2×2 행렬: 수학 표기 그대로 [[m00, m01], [m10, m11]] ----------
+const I2 = [[1, 0], [0, 1]];
+const mul = (A, B) => [
+  [A[0][0] * B[0][0] + A[0][1] * B[1][0], A[0][0] * B[0][1] + A[0][1] * B[1][1]],
+  [A[1][0] * B[0][0] + A[1][1] * B[1][0], A[1][0] * B[0][1] + A[1][1] * B[1][1]],
+];
+const apply = (M, p) => [M[0][0] * p[0] + M[0][1] * p[1], M[1][0] * p[0] + M[1][1] * p[1]];
+const det = M => M[0][0] * M[1][1] - M[0][1] * M[1][0];
+const inv = M => { const d = det(M); return Math.abs(d) < 1e-9 ? null : [[M[1][1] / d, -M[0][1] / d], [-M[1][0] / d, M[0][0] / d]]; };
+const tr = M => [[M[0][0], M[1][0]], [M[0][1], M[1][1]]];
+const lerpM = (A, B, t) => A.map((r, i) => r.map((x, j) => x + (B[i][j] - x) * t));
+const col = (M, j) => [M[0][j], M[1][j]];
+// 열 우선(column-major) 배열: 첫째 열 (m00, m10), 둘째 열 (m01, m11)
+const colMajor = M => [M[0][0], M[1][0], M[0][1], M[1][1]];
+const rowMajor = M => [M[0][0], M[0][1], M[1][0], M[1][1]];
+const rot = deg => { const r = deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r); return [[c, -s], [s, c]]; };
+
+// ---------- 상태 ----------
+let M = [[2, -1], [1, 1]];   // 목표 행렬
+let t = 1;                   // 단위 행렬 → M 보간
+let D = M;                   // 지금 그리는 행렬
+let anim = null;
+const opt = { v: false, n: false, wrong: false };
+
+// ---------- WebGL2 ----------
+const glc = $("gl"), ov = $("ov"), octx = ov.getContext("2d");
+let gl = null, prog, uM, uScale, uColor, vao, ranges = {};
+let W = 0, H = 0, S = 40, dpr = 1;
+
+const VS = `#version 300 es
+uniform mat2 uM;       // 열 우선으로 올라온 2×2 행렬
+uniform vec2 uScale;   // 한 칸(1) → 클립 좌표
+in vec2 aPos;
+void main() {
+  vec2 p = uM * aPos;  // 열벡터 관례: M v
+  gl_Position = vec4(p * uScale, 0.0, 1.0);
+}`;
+const FS = `#version 300 es
+precision mediump float;
+uniform vec4 uColor;
+out vec4 outColor;
+void main() { outColor = uColor; }`;
+
+function initGL() {
+  gl = glc.getContext("webgl2", { alpha: false, antialias: true });
+  if (!gl) throw new Error("이 브라우저에서 WebGL2를 쓸 수 없다. 아래 표의 값은 그대로 계산된다.");
+  const sh = (type, src) => {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  };
+  prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+  gl.bindAttribLocation(prog, 0, "aPos"); gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  uM = gl.getUniformLocation(prog, "uM"); uScale = gl.getUniformLocation(prog, "uScale"); uColor = gl.getUniformLocation(prog, "uColor");
+
+  // 모든 도형을 버퍼 하나에 넣고 구간만 기억한다
+  const data = [];
+  const add = (name, pts) => { ranges[name] = [data.length / 2, pts.length / 2]; data.push(...pts); };
+  const N = 24, minor = [], axes = [];
+  for (let k = -N; k <= N; k++) {
+    if (k === 0) continue;
+    minor.push(k, -N, k, N, -N, k, N, k);
+  }
+  axes.push(-N, 0, N, 0, 0, -N, 0, N);
+  add("grid", minor); add("axes", axes);
+  add("square", [0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1]);
+  // 글자 F (단위 정사각형 안): 세로 막대, 윗가로, 가운데 가로
+  const rect = (x0, y0, x1, y1) => [x0, y0, x1, y0, x1, y1, x0, y0, x1, y1, x0, y1];
+  add("F", [...rect(0.25, 0.15, 0.42, 0.85), ...rect(0.42, 0.68, 0.78, 0.85), ...rect(0.42, 0.42, 0.66, 0.57)]);
+  const circ = [];
+  for (let i = 0; i < 96; i++) { const a = i / 96 * 2 * Math.PI; circ.push(Math.cos(a), Math.sin(a)); }
+  add("circle", circ);
+  vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+}
+
+function hexA(hex, a) { const n = parseInt(hex.slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255, a]; }
+
+function renderGL() {
+  if (!gl) return;
+  gl.viewport(0, 0, glc.width, glc.height);
+  gl.clearColor(0.071, 0.071, 0.071, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.useProgram(prog); gl.bindVertexArray(vao);
+  gl.uniform2f(uScale, 2 * S / W, 2 * S / H);
+  const draw = (name, mode, rgba, matArray) => {
+    gl.uniformMatrix2fv(uM, false, matArray);   // transpose = false: 배열을 열 우선으로 읽는다
+    gl.uniform4fv(uColor, rgba);
+    gl.drawArrays(mode, ranges[name][0], ranges[name][1]);
+  };
+  const id = colMajor(I2);
+  // 실수 모드: 수학 표기 순서(행 우선) 그대로 보낸다 → GPU에서는 Mᵀ가 된다
+  const m = opt.wrong ? rowMajor(D) : colMajor(D);
+  draw("grid", gl.LINES, [1, 1, 1, 0.07], id);
+  draw("axes", gl.LINES, [1, 1, 1, 0.22], id);
+  const d = opt.wrong ? det(tr(D)) : det(D);
+  const fill = Math.abs(d) < 1e-6 ? "#aaaaaa" : d > 0 ? css("--ok") : css("--bad");
+  draw("square", gl.TRIANGLES, hexA(fill, 0.22), m);
+  draw("F", gl.TRIANGLES, hexA(fill, 0.75), m);
+  draw("grid", gl.LINES, [0.5, 0.7, 1.0, 0.45], m);
+  draw("axes", gl.LINES, [0.6, 0.78, 1.0, 0.8], m);
+  draw("circle", gl.LINE_LOOP, [1, 1, 1, 0.35], m);
+}
+
+// ---------- 2D 오버레이: 화살표, 손잡이, 법선 ----------
+const toS = p => [W / 2 + p[0] * S, H / 2 - p[1] * S];
+const toW = (x, y) => [(x - W / 2) / S, (H / 2 - y) / S];
+
+function arrow(p, q, color, width, dash) {
+  const A = toS(p), B = toS(q), L = Math.hypot(B[0] - A[0], B[1] - A[1]);
+  if (L < 1) return;
+  const ang = Math.atan2(B[1] - A[1], B[0] - A[0]), hl = Math.min(8 + width * 2, L * 0.6);
+  const E = [B[0] - Math.cos(ang) * hl * 0.8, B[1] - Math.sin(ang) * hl * 0.8];
+  octx.strokeStyle = color; octx.fillStyle = color; octx.lineWidth = width; octx.setLineDash(dash || []);
+  octx.beginPath(); octx.moveTo(A[0], A[1]); octx.lineTo(E[0], E[1]); octx.stroke(); octx.setLineDash([]);
+  octx.beginPath(); octx.moveTo(B[0], B[1]);
+  octx.lineTo(B[0] - hl * Math.cos(ang - 0.38), B[1] - hl * Math.sin(ang - 0.38));
+  octx.lineTo(B[0] - hl * Math.cos(ang + 0.38), B[1] - hl * Math.sin(ang + 0.38));
+  octx.closePath(); octx.fill();
+}
+function text(s, p, color, dx, dy) {
+  const q = toS(p);
+  octx.font = "600 15px -apple-system, 'Apple SD Gothic Neo', sans-serif";
+  octx.fillStyle = color; octx.textBaseline = "middle"; octx.fillText(s, q[0] + dx, q[1] + dy);
+}
+const norm = p => { const l = Math.hypot(p[0], p[1]); return l < 1e-9 ? [0, 0] : [p[0] / l, p[1] / l]; };
+
+// 법선 예시: 접선 t = (1,1) 방향 선분, 법선 n = (1,-1)/√2
+const SEG = [[-3.2, -1.2], [-1.2, 0.8]], TAN = [1, 1], NRM = [Math.SQRT1_2, -Math.SQRT1_2];
+
+function renderOverlay() {
+  octx.clearRect(0, 0, W, H);
+  const ci = col(D, 0), cj = col(D, 1);
+  if (opt.v) {
+    const vv = [+$("vx").value || 0, +$("vy").value || 0], p1 = [ci[0] * vv[0], ci[1] * vv[0]], p2 = apply(D, vv);
+    arrow([0, 0], p1, css("--i"), 1.5, [5, 4]);
+    arrow(p1, p2, css("--j"), 1.5, [5, 4]);
+    arrow([0, 0], p2, css("--v"), 3);
+    text("Mv", p2, css("--v"), 10, -10);
+  }
+  if (opt.n) {
+    const a = apply(D, SEG[0]), b = apply(D, SEG[1]), mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    octx.strokeStyle = css("--v"); octx.lineWidth = 3;
+    const A = toS(a), B = toS(b); octx.beginPath(); octx.moveTo(A[0], A[1]); octx.lineTo(B[0], B[1]); octx.stroke();
+    const Mi = inv(D);
+    const wrong = norm(apply(D, NRM));
+    arrow(mid, [mid[0] + wrong[0] * 1.4, mid[1] + wrong[1] * 1.4], css("--bad"), 2, [5, 4]);
+    if (Mi) {
+      const good = norm(apply(tr(Mi), NRM));
+      arrow(mid, [mid[0] + good[0] * 1.4, mid[1] + good[1] * 1.4], css("--ok"), 2.5);
+    }
+  }
+  arrow([0, 0], ci, css("--i"), 3.5);
+  arrow([0, 0], cj, css("--j"), 3.5);
+  for (const [k, p, c] of [["î", ci, css("--i")], ["ĵ", cj, css("--j")]]) {
+    const s = toS(p);
+    octx.fillStyle = c; octx.globalAlpha = hover === k || drag === k ? 0.35 : 0.16;
+    octx.beginPath(); octx.arc(s[0], s[1], 14, 0, 2 * Math.PI); octx.fill(); octx.globalAlpha = 1;
+    text(k === "î" ? "M î (1열)" : "M ĵ (2열)", p, c, 12, -14);
+  }
+}
+
+// ---------- 읽음값 ----------
+const f = x => (Math.abs(x) < 5e-10 ? 0 : x).toFixed(2);
+const arr = a => "[" + a.map(f).join(", ") + "]";
+const mstr = A => `[${f(A[0][0])} ${f(A[0][1])}; ${f(A[1][0])} ${f(A[1][1])}]`;
+
+function readout() {
+  const d = det(M), Mi = inv(M), rows = [];
+  rows.push(["M (수학 표기)", `${mstr(M)}   <span class="ci">1열 ${"(" + f(M[0][0]) + ", " + f(M[1][0]) + ")"}</span>  <span class="cj">2열 ${"(" + f(M[0][1]) + ", " + f(M[1][1]) + ")"}</span>`]);
+  rows.push(["det M", `ad − bc = ${f(M[0][0])}×${f(M[1][1])} − ${f(M[0][1])}×${f(M[1][0])} = <b>${f(d)}</b>` +
+    (Math.abs(d) < 1e-9 ? " → 넓이가 0으로 납작해짐, 역행렬 없음" : d < 0 ? ` → 넓이 ${f(-d)}배, <span class="bad">뒤집힘</span>` : ` → 넓이 ${f(d)}배`)]);
+  rows.push(["M⁻¹", Mi ? `(1/det) [d −b; −c a] = ${mstr(Mi)}` : "없음 (det = 0)"]);
+  rows.push(["(M⁻¹)ᵀ", Mi ? `${mstr(tr(Mi))}  ← 법선을 옮기는 행렬` : "없음"]);
+  if (opt.v) {
+    const vv = [+$("vx").value || 0, +$("vy").value || 0], r = apply(M, vv);
+    rows.push(["<span class='cv'>M v</span>", `${f(vv[0])}·<span class="ci">(${f(M[0][0])}, ${f(M[1][0])})</span> + ${f(vv[1])}·<span class="cj">(${f(M[0][1])}, ${f(M[1][1])})</span> = <b>(${f(r[0])}, ${f(r[1])})</b>`]);
+  }
+  if (opt.n) {
+    const tM = apply(M, TAN), wn = apply(M, NRM);
+    rows.push(["접선·(M n)", `${f(tM[0] * wn[0] + tM[1] * wn[1])}` + (Math.abs(tM[0] * wn[0] + tM[1] * wn[1]) > 1e-6 ? ` <span class="bad">≠ 0, 수직이 깨짐</span>` : " (이 행렬에서는 수직 유지)")]);
+    if (Mi) { const gn = apply(tr(Mi), NRM); rows.push(["접선·((M⁻¹)ᵀ n)", `${f(tM[0] * gn[0] + tM[1] * gn[1])} <span class="ok">항상 0</span>`]); }
+  }
+  rows.push(["열 우선 배열", `${arr(colMajor(M))}  ← <code>uniformMatrix2fv(uM, false, …)</code>, <code>mat2(${colMajor(M).map(f).join(", ")})</code>`]);
+  rows.push(["행 우선 배열", `${arr(rowMajor(M))}` + (opt.wrong ? ` <span class="bad">← 지금 이걸 보내는 중 (GPU는 Mᵀ로 읽음)</span>` : "")]);
+  $("out").innerHTML = rows.map(([k, x]) => `<dt>${k}</dt><dd>${x}</dd>`).join("");
+}
+
+// ---------- 그리기 ----------
+function render() { renderGL(); renderOverlay(); }
+function refresh() { if (!anim) D = lerpM(I2, M, t); render(); readout(); }
+
+function resize() {
+  const r = ov.getBoundingClientRect(); dpr = window.devicePixelRatio || 1;
+  W = r.width; H = r.height;
+  for (const c of [glc, ov]) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  S = Math.min(H / 10, W / 13);
+  render();
+}
+
+// ---------- 입력 ----------
+const ids = [["m00", 0, 0], ["m01", 0, 1], ["m10", 1, 0], ["m11", 1, 1]];
+function syncInputs() { for (const [id, i, j] of ids) $(id).value = +M[i][j].toFixed(3); $("t").value = t; }
+for (const [id, i, j] of ids) $(id).addEventListener("input", e => {
+  const x = parseFloat(e.target.value); if (!Number.isFinite(x)) return;
+  M = M.map(r => r.slice()); M[i][j] = Math.max(-10, Math.min(10, x)); anim = null; t = 1; $("t").value = 1; refresh();
+});
+$("t").addEventListener("input", e => { anim = null; t = +e.target.value; refresh(); });
+for (const k of ["v", "n", "wrong"]) $(k === "v" ? "show-v" : k === "n" ? "show-n" : "wrong").addEventListener("change", e => { opt[k] = e.target.checked; refresh(); });
+for (const id of ["vx", "vy"]) $(id).addEventListener("input", refresh);
+function setM(A, animate) { M = A.map(r => r.slice()); syncInputs(); if (animate) play([I2, M]); else { t = 1; refresh(); } }
+document.querySelectorAll("[data-m]").forEach(b => b.addEventListener("click", () => {
+  const n = b.dataset.m.split(",").map(Number); setM([[n[0], n[1]], [n[2], n[3]]], true);
+}));
+document.querySelectorAll("[data-rot]").forEach(b => b.addEventListener("click", () => setM(rot(+b.dataset.rot), true)));
+$("play").addEventListener("click", () => play([I2, M]));
+
+// 행렬 목록을 차례로 보간해서 보여 준다
+function play(seq) {
+  const per = 900, t0 = performance.now();
+  anim = { seq, t0 };
+  const step = now => {
+    if (!anim || anim.t0 !== t0) return;
+    const u = Math.max(0, now - t0) / per,   // 첫 프레임의 now는 t0보다 이를 수 있다
+      k = Math.min(Math.floor(u), seq.length - 2), s = Math.min(1, u - k);
+    const e = s < 0.5 ? 2 * s * s : 1 - Math.pow(-2 * s + 2, 2) / 2;
+    D = lerpM(seq[k], seq[k + 1], e); render();
+    if (u < seq.length - 1) requestAnimationFrame(step);
+    else { anim = null; t = 1; $("t").value = 1; refresh(); }
+  };
+  requestAnimationFrame(step);
+}
+
+// 곱 순서
+const LIB = {
+  "회전 90°": [[0, -1], [1, 0]],
+  "x 방향 2배": [[2, 0], [0, 1]],
+  "전단": [[1, 1], [0, 1]],
+  "좌우 반사": [[-1, 0], [0, 1]],
+  "회전 30°": rot(30),
+};
+for (const [s, def] of [["selA", "회전 90°"], ["selB", "x 방향 2배"]]) {
+  for (const k of Object.keys(LIB)) { const o = document.createElement("option"); o.textContent = k; o.selected = k === def; $(s).appendChild(o); }
+  $(s).addEventListener("change", prodText);
+}
+function prodText() {
+  const A = LIB[$("selA").value], B = LIB[$("selB").value], AB = mul(A, B), BA = mul(B, A);
+  const same = AB.every((r, i) => r.every((x, j) => Math.abs(x - BA[i][j]) < 1e-9));
+  $("prodtext").innerHTML = `AB = ${mstr(AB)},  BA = ${mstr(BA)}` + (same ? "  → 이 둘은 순서를 바꿔도 같다(교환되는 드문 경우)." : "  → 서로 다르다.");
+}
+$("playAB").addEventListener("click", () => { const A = LIB[$("selA").value], B = LIB[$("selB").value]; M = mul(A, B); syncInputs(); readout(); play([I2, B, M]); });
+$("playBA").addEventListener("click", () => { const A = LIB[$("selA").value], B = LIB[$("selB").value]; M = mul(B, A); syncInputs(); readout(); play([I2, A, M]); });
+
+// 끌기: 화살표 끝 = 행렬의 열
+let drag = null, hover = null;
+const pick = e => { const r = ov.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+function nearest(px) {
+  let best = null, bd = 22;
+  for (const [k, p] of [["ĵ", col(D, 1)], ["î", col(D, 0)]]) {
+    const s = toS(p), d = Math.hypot(px[0] - s[0], px[1] - s[1]);
+    if (d < bd) { bd = d; best = k; }
+  }
+  return best;
+}
+ov.addEventListener("pointerdown", e => {
+  if (anim) return;
+  if (t !== 1) { t = 1; $("t").value = 1; refresh(); }
+  drag = nearest(pick(e));
+  if (drag) { ov.setPointerCapture(e.pointerId); ov.className = "grabbing"; e.preventDefault(); render(); }
+});
+ov.addEventListener("pointermove", e => {
+  const px = pick(e);
+  if (!drag) { const h = nearest(px); if (h !== hover) { hover = h; ov.className = h ? "grab" : ""; render(); } return; }
+  const q = toW(px[0], px[1]).map(x => Math.round(x * 10) / 10), j = drag === "î" ? 0 : 1;
+  M = M.map(r => r.slice()); M[0][j] = q[0]; M[1][j] = q[1];
+  syncInputs(); refresh();
+});
+const end = () => { drag = null; ov.className = hover ? "grab" : ""; render(); };
+ov.addEventListener("pointerup", end); ov.addEventListener("pointercancel", end);
+
+try { initGL(); } catch (err) { $("nogl").textContent = err.message; $("nogl").style.display = "flex"; console.error(err); }
+syncInputs(); prodText(); refresh();
+new ResizeObserver(resize).observe(ov);
+// 검증용
+window.__mg = { get M() { return M; }, get D() { return D; }, colMajor, rowMajor, inv, det, mul, gl: () => gl };
+</script>
+</body>
+</html>

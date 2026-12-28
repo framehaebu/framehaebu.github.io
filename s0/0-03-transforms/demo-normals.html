@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex, indexifembedded">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>0-3 데모: 비균등 스케일과 법선</title>
+<style>
+  :root {
+    --bg: #1c1c1c;
+    --panel: #242424;
+    --line: #3a3a3a;
+    --text: #e6e6e6;
+    --muted: #a0a0a0;
+    --accent: #7fb2ff;
+    --wrong: #ff7a6b;
+    --right: #5fd38a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Segoe UI", sans-serif;
+  }
+  main { max-width: 960px; margin: 0 auto; padding: 16px 16px 48px; }
+  h1 { font-size: 20px; margin: 8px 0 4px; }
+  h2 { font-size: 16px; margin: 0 0 4px; }
+  p { margin: 4px 0; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .bar {
+    position: sticky; top: 0; z-index: 5;
+    display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center;
+    padding: 10px 0; background: var(--bg); border-bottom: 1px solid var(--line);
+    margin-bottom: 16px; font-size: 14px;
+  }
+  .bar label { display: inline-flex; gap: 6px; align-items: center; }
+  button, .seg label {
+    font: inherit; color: var(--text); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 6px; padding: 4px 12px; cursor: pointer;
+  }
+  .seg { display: inline-flex; }
+  .seg input { position: absolute; opacity: 0; pointer-events: none; }
+  .seg label { border-radius: 0; margin-left: -1px; }
+  .seg label:first-of-type { border-radius: 6px 0 0 6px; margin-left: 0; }
+  .seg label:last-of-type { border-radius: 0 6px 6px 0; }
+  .seg input:checked + label { background: #2d4a73; border-color: var(--accent); }
+  .seg input:focus-visible + label { outline: 2px solid var(--accent); }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; margin-bottom: 16px; }
+  .stage { position: relative; margin: 10px 0 6px; user-select: none; }
+  .stage canvas { display: block; width: 100%; border-radius: 4px; }
+  #c2d { aspect-ratio: 16 / 9; }
+  #c3d { aspect-ratio: 2 / 1; }
+  .tag {
+    position: absolute; top: 6px; padding: 1px 8px; border-radius: 4px;
+    font-size: 12px; background: rgba(0,0,0,.65); color: #fff; pointer-events: none;
+  }
+  .tag.l { left: 6px; } .tag.r { right: 6px; }
+  .split { position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: #555; pointer-events: none; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; font-size: 14px; }
+  .controls label { display: inline-flex; gap: 6px; align-items: center; }
+  input[type=range] { width: 140px; }
+  .num { font-family: ui-monospace, Menlo, monospace; min-width: 3.5em; display: inline-block; }
+  .readout { font: 13px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; color: var(--muted); margin-top: 8px; }
+  .readout b { color: var(--text); }
+  .wrong { color: var(--wrong); } .right { color: var(--right); }
+  .err { color: #ff8a8a; }
+</style>
+</head>
+<body>
+<main>
+  <h1>비균등 스케일에서 법선이 틀어지는 모습</h1>
+  <p class="muted">프레임 해부 0-3 「변환과 좌표계」 데모. 원(구)을 한 방향으로만 늘이거나 눌러서 법선을 두 방식으로 변환한다.
+    <b class="wrong">M·n</b>은 위치와 같은 행렬로 법선을 변환한 것이고, <b class="right">(M⁻¹)ᵀ·n</b>은 역행렬의 전치로 변환한 것이다.</p>
+
+  <div class="bar">
+    <label>스케일 s<sub>x</sub> <input type="range" id="sx" min="0.25" max="2.5" step="0.01" value="1.8"> <span class="num" id="sx-v"></span></label>
+    <label>스케일 s<sub>y</sub> <input type="range" id="sy" min="0.25" max="2.5" step="0.01" value="0.5"> <span class="num" id="sy-v"></span></label>
+    <button data-preset="1,1">균등 (1, 1)</button>
+    <button data-preset="1.8,0.5">납작하게</button>
+    <button data-preset="0.5,1.8">길쭉하게</button>
+    <button data-preset="2,2">균등 (2, 2)</button>
+  </div>
+
+  <section>
+    <h2>1. 원 위의 법선 (2D)</h2>
+    <p class="muted">흰 곡선 위의 파란 짧은 선은 각 점의 접선이다. 접선은 표면 위의 두 점의 차이라서 위치와 같은 행렬 M으로 변환해도 언제나 맞다.
+      법선은 접선과 직각이어야 한다. 화살표가 파란 선과 직각인지 보자. 옅은 원은 늘이기 전의 모양이다.</p>
+    <div class="stage"><canvas id="c2d" aria-label="늘인 원 위에 두 방식으로 변환한 법선 화살표를 그린 2D 화면"></canvas></div>
+    <div class="controls">
+      <span class="seg" role="radiogroup" aria-label="보여 줄 법선">
+        <input type="radio" name="nshow" id="n-both" value="both" checked><label for="n-both">둘 다</label>
+        <input type="radio" name="nshow" id="n-wrong" value="wrong"><label for="n-wrong">M·n만</label>
+        <input type="radio" name="nshow" id="n-right" value="right"><label for="n-right">(M⁻¹)ᵀ·n만</label>
+      </span>
+      <label>회전 α <input type="range" id="alpha" min="-90" max="90" step="1" value="0"> <span class="num" id="alpha-v"></span></label>
+    </div>
+    <div class="readout" id="read2d"></div>
+  </section>
+
+  <section>
+    <h2>2. 구의 조명 (3D)</h2>
+    <p class="muted">같은 스케일을 구에 적용하고 왼쪽 위에서 오는 방향광으로 Lambert 확산광과 Blinn-Phong 반사광을 계산했다.
+      왼쪽은 정점 셰이더에서 <code>mat3(uModel) * aNormal</code>, 오른쪽은 CPU에서 계산한 <code>transpose(inverse(mat3(uModel)))</code>를 곱했다.
+      모양(실루엣)은 두 쪽이 똑같고 음영만 다르다. 모델 행렬은 회전·스케일 순서가 R·S라서, 스케일이 물체 자신의 축을 따라 걸린다.</p>
+    <div class="stage">
+      <canvas id="c3d" aria-label="늘인 구를 두 방식의 법선으로 조명해 나란히 놓은 3D 화면"></canvas>
+      <div class="split"></div>
+      <span class="tag l">M·n (틀림)</span><span class="tag r">(M⁻¹)ᵀ·n (맞음)</span>
+    </div>
+    <div class="controls">
+      <label>돌리기 <input type="range" id="yaw" min="-180" max="180" step="0.1" value="30"> <span class="num" id="yaw-v"></span></label>
+      <label>기울이기 <input type="range" id="pitch" min="-80" max="80" step="1" value="25"> <span class="num" id="pitch-v"></span></label>
+      <label><input type="checkbox" id="spin"> 자동 회전</label>
+      <label><input type="checkbox" id="showN"> 법선을 색으로 보기</label>
+    </div>
+    <div class="readout" id="read3d"></div>
+  </section>
+
+  <p class="muted" id="status"></p>
+</main>
+
+<script>
+"use strict";
+
+// ---------- 행렬 (M[행][열], 수학 표기 그대로) ----------
+const mul = (A, B) => A.map(row => B[0].map((_, j) => row.reduce((s, a, k) => s + a * B[k][j], 0)));
+const apply = (M, v) => M.map(row => row.reduce((s, a, k) => s + a * v[k], 0));
+const transpose = M => M[0].map((_, j) => M.map(row => row[j]));
+const toGL = M => new Float32Array(transpose(M).flat());   // 열 우선으로 펼치기
+function inverse3(m) {
+  const [[a, b, c], [d, e, f], [g, h, i]] = m;
+  const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
+  const det = a * A + b * B + c * C;
+  const D = -(b * i - c * h), E = a * i - c * g, F = -(a * h - b * g);
+  const G = b * f - c * e, H = -(a * f - c * d), I = a * e - b * d;
+  return [[A, D, G], [B, E, H], [C, F, I]].map(r => r.map(x => x / det));   // 수반행렬 / 행렬식
+}
+const upper3 = M => [0, 1, 2].map(i => M[i].slice(0, 3));
+const normalMatrix = M => transpose(inverse3(upper3(M)));
+const norm = v => { const l = Math.hypot(...v); return v.map(x => x / l); };
+const dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
+const deg = r => r * 180 / Math.PI;
+
+const rot2 = a => { const c = Math.cos(a), s = Math.sin(a); return [[c, -s, 0], [s, c, 0], [0, 0, 1]]; };
+const scale2 = (x, y) => [[x, 0, 0], [0, y, 0], [0, 0, 1]];
+const rotX = a => { const c = Math.cos(a), s = Math.sin(a); return [[1, 0, 0, 0], [0, c, -s, 0], [0, s, c, 0], [0, 0, 0, 1]]; };
+const rotY = a => { const c = Math.cos(a), s = Math.sin(a); return [[c, 0, s, 0], [0, 1, 0, 0], [-s, 0, c, 0], [0, 0, 0, 1]]; };
+const scale3 = (x, y, z) => [[x, 0, 0, 0], [0, y, 0, 0], [0, 0, z, 0], [0, 0, 0, 1]];
+const translate3 = (x, y, z) => [[1, 0, 0, x], [0, 1, 0, y], [0, 0, 1, z], [0, 0, 0, 1]];
+function perspective(fovy, aspect, near, far) {
+  const f = 1 / Math.tan(fovy / 2);
+  return [[f / aspect, 0, 0, 0], [0, f, 0, 0], [0, 0, (far + near) / (near - far), 2 * far * near / (near - far)], [0, 0, -1, 0]];
+}
+
+// ---------- WebGL 공통 ----------
+const statusEl = document.getElementById("status");
+function context(canvas) {
+  const gl = canvas.getContext("webgl2", { antialias: true, premultipliedAlpha: false });
+  if (!gl) {
+    statusEl.innerHTML = '<span class="err">이 브라우저는 WebGL2를 지원하지 않아 데모를 그릴 수 없다.</span>';
+    throw new Error("WebGL2 unavailable");
+  }
+  return gl;
+}
+function program(gl, vs, fs) {
+  const p = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {};
+  for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < n; i++) {
+    const name = gl.getActiveUniform(p, i).name;
+    u[name] = gl.getUniformLocation(p, name);
+  }
+  return { p, u };
+}
+const $ = id => document.getElementById(id);
+const hex = (h, a = 1) => [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16) / 255).concat(a);
+const COL = { wrong: "#ff7a6b", right: "#5fd38a", tangent: "#7fb2ff", shape: "#d8d8d8", grid: "#2a2a2a", axis: "#4a4a4a" };
+
+// =====================================================================
+// 1. 2D 패널
+// =====================================================================
+const c2d = $("c2d");
+const g2 = context(c2d);
+
+const VS2_FILL = `#version 300 es
+uniform mat3 uView, uM;
+layout(location = 0) in vec2 aPos;
+void main() { gl_Position = vec4((uView * uM * vec3(aPos, 1.0)).xy, 0.0, 1.0); }`;
+const FS2 = `#version 300 es
+precision highp float;
+uniform vec4 uColor;
+out vec4 outColor;
+void main() { outColor = uColor; }`;
+const VS2_LINE = `#version 300 es
+uniform mat3 uView, uM;
+uniform vec2 uRes;
+uniform float uWidth;
+layout(location = 0) in vec2 aCorner;
+layout(location = 1) in vec4 aSeg;
+void main() {
+  vec2 a = (uView * uM * vec3(aSeg.xy, 1.0)).xy * 0.5 * uRes;
+  vec2 b = (uView * uM * vec3(aSeg.zw, 1.0)).xy * 0.5 * uRes;
+  vec2 d = b - a;
+  float len = length(d);
+  vec2 dir = len > 1e-6 ? d / len : vec2(1.0, 0.0);
+  vec2 nrm = vec2(-dir.y, dir.x);
+  float h = 0.5 * uWidth;
+  vec2 p = mix(a, b, aCorner.x) + dir * (aCorner.x * 2.0 - 1.0) * h + nrm * aCorner.y * h;
+  gl_Position = vec4(p / (0.5 * uRes), 0.0, 1.0);
+}`;
+const P2F = program(g2, VS2_FILL, FS2), P2L = program(g2, VS2_LINE, FS2);
+
+const corners2 = g2.createBuffer();
+g2.bindBuffer(g2.ARRAY_BUFFER, corners2);
+g2.bufferData(g2.ARRAY_BUFFER, new Float32Array([0, -1, 0, 1, 1, -1, 1, 1]), g2.STATIC_DRAW);
+function lines2() {
+  const vao = g2.createVertexArray(), buf = g2.createBuffer();
+  g2.bindVertexArray(vao);
+  g2.bindBuffer(g2.ARRAY_BUFFER, corners2);
+  g2.enableVertexAttribArray(0); g2.vertexAttribPointer(0, 2, g2.FLOAT, false, 0, 0);
+  g2.bindBuffer(g2.ARRAY_BUFFER, buf);
+  g2.enableVertexAttribArray(1); g2.vertexAttribPointer(1, 4, g2.FLOAT, false, 0, 0);
+  g2.vertexAttribDivisor(1, 1);
+  g2.bindVertexArray(null);
+  return { vao, buf, count: 0 };
+}
+function fills2() {
+  const vao = g2.createVertexArray(), buf = g2.createBuffer();
+  g2.bindVertexArray(vao);
+  g2.bindBuffer(g2.ARRAY_BUFFER, buf);
+  g2.enableVertexAttribArray(0); g2.vertexAttribPointer(0, 2, g2.FLOAT, false, 0, 0);
+  g2.bindVertexArray(null);
+  return { vao, buf, count: 0 };
+}
+function upload2(mesh, data, per) {
+  g2.bindBuffer(g2.ARRAY_BUFFER, mesh.buf);
+  g2.bufferData(g2.ARRAY_BUFFER, new Float32Array(data), g2.DYNAMIC_DRAW);
+  mesh.count = data.length / per;
+}
+
+// 원(로컬 좌표). 위치는 셰이더에서 uM으로 변환한다.
+const CIRCLE_N = 128, circleSegs = [];
+for (let i = 0; i < CIRCLE_N; i++) {
+  const a0 = i / CIRCLE_N * 2 * Math.PI, a1 = (i + 1) / CIRCLE_N * 2 * Math.PI;
+  circleSegs.push(Math.cos(a0), Math.sin(a0), Math.cos(a1), Math.sin(a1));
+}
+const gridSegs = [];
+for (let i = -6; i <= 6; i++) gridSegs.push(i, -6, i, 6, -6, i, 6, i);
+const L_GRID = lines2(), L_AXES = lines2(), L_CIRCLE = lines2(), L_TAN = lines2(), L_WRONG = lines2(), L_RIGHT = lines2();
+const F_WRONG = fills2(), F_RIGHT = fills2(), F_DOTS = fills2();
+upload2(L_GRID, gridSegs, 4);
+upload2(L_AXES, [-6, 0, 6, 0, 0, -6, 0, 6], 4);
+upload2(L_CIRCLE, circleSegs, 4);
+
+const v2 = { W: 0, H: 0, dpr: 1, scale: 1 };
+let view2 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+const I3 = () => [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+
+function resize2() {
+  const r = c2d.getBoundingClientRect();
+  v2.W = r.width; v2.H = r.height; v2.dpr = window.devicePixelRatio || 1;
+  c2d.width = Math.round(v2.W * v2.dpr); c2d.height = Math.round(v2.H * v2.dpr);
+  v2.scale = Math.min(v2.W / (2 * 3.6), v2.H / (2 * 2.3));
+  view2 = [[2 * v2.scale / v2.W, 0, 0], [0, 2 * v2.scale / v2.H, 0], [0, 0, 1]];
+  draw2();
+}
+function setU2(P, M, color) {
+  g2.useProgram(P.p);
+  g2.uniformMatrix3fv(P.u.uView, false, toGL(view2));
+  g2.uniformMatrix3fv(P.u.uM, false, toGL(M));
+  g2.uniform4fv(P.u.uColor, color);
+}
+function drawL2(mesh, M, color, w) {
+  if (!mesh.count) return;
+  setU2(P2L, M, color);
+  g2.uniform2f(P2L.u.uRes, c2d.width, c2d.height);
+  g2.uniform1f(P2L.u.uWidth, w * v2.dpr);
+  g2.bindVertexArray(mesh.vao);
+  g2.drawArraysInstanced(g2.TRIANGLE_STRIP, 0, 4, mesh.count);
+}
+function drawF2(mesh, M, color) {
+  if (!mesh.count) return;
+  setU2(P2F, M, color);
+  g2.bindVertexArray(mesh.vao);
+  g2.drawArrays(g2.TRIANGLES, 0, mesh.count);
+}
+
+// 화살표 하나: 몸통 선분 + 머리 삼각형 (월드 좌표, 길이는 화면 픽셀 기준으로 고정)
+function arrow(segs, tris, p, dir, lenPx) {
+  const L = lenPx / v2.scale, hl = 9 / v2.scale, hw = 4.5 / v2.scale;
+  const tip = [p[0] + dir[0] * L, p[1] + dir[1] * L];
+  const base = [tip[0] - dir[0] * hl, tip[1] - dir[1] * hl];
+  const nx = -dir[1], ny = dir[0];
+  segs.push(p[0], p[1], base[0], base[1]);
+  tris.push(tip[0], tip[1], base[0] + nx * hw, base[1] + ny * hw, base[0] - nx * hw, base[1] - ny * hw);
+}
+
+function model2() {
+  return mul(rot2(+$("alpha").value * Math.PI / 180), scale2(+$("sx").value, +$("sy").value));
+}
+
+function draw2() {
+  if (!v2.W) return;
+  const M = model2(), N = normalMatrix(M);
+  const show = document.querySelector('input[name=nshow]:checked').value;
+  g2.viewport(0, 0, c2d.width, c2d.height);
+  g2.clearColor(0.08, 0.08, 0.08, 1); g2.clear(g2.COLOR_BUFFER_BIT);
+  g2.enable(g2.BLEND); g2.blendFunc(g2.SRC_ALPHA, g2.ONE_MINUS_SRC_ALPHA);
+
+  drawL2(L_GRID, I3(), hex(COL.grid), 1);
+  drawL2(L_AXES, I3(), hex(COL.axis), 1.5);
+  drawL2(L_CIRCLE, I3(), hex(COL.shape, 0.25), 1.5);   // 늘이기 전의 원
+  drawL2(L_CIRCLE, M, hex(COL.shape), 2.5);            // 위치: M·p (셰이더에서)
+
+  const K = 16, tan = [], wS = [], wT = [], rS = [], rT = [], dots = [];
+  const tl = 20 / v2.scale;
+  for (let k = 0; k < K; k++) {
+    const a = k / K * 2 * Math.PI, c = Math.cos(a), s = Math.sin(a);
+    const p = apply(M, [c, s, 1]);                         // 점 (w = 1)
+    const t = norm(apply(M, [-s, c, 0]).slice(0, 2));      // 접선 (w = 0)
+    tan.push(p[0] - t[0] * tl, p[1] - t[1] * tl, p[0] + t[0] * tl, p[1] + t[1] * tl);
+    const nw = norm(apply(M, [c, s, 0]).slice(0, 2));      // M·n
+    const nr = norm(apply(N, [c, s, 0]).slice(0, 2));      // (M⁻¹)ᵀ·n
+    if (show !== "right") arrow(wS, wT, p, nw, 44);
+    if (show !== "wrong") arrow(rS, rT, p, nr, 44);
+    const d = 3 / v2.scale;
+    dots.push(p[0] - d, p[1] - d, p[0] + d, p[1] - d, p[0], p[1] + d);
+  }
+  upload2(L_TAN, tan, 4); upload2(L_WRONG, wS, 4); upload2(L_RIGHT, rS, 4);
+  upload2(F_WRONG, wT, 2); upload2(F_RIGHT, rT, 2); upload2(F_DOTS, dots, 2);
+  drawL2(L_TAN, I3(), hex(COL.tangent), 3.5);
+  drawL2(L_WRONG, I3(), hex(COL.wrong), 2.5); drawF2(F_WRONG, I3(), hex(COL.wrong));
+  drawL2(L_RIGHT, I3(), hex(COL.right), 2.5); drawF2(F_RIGHT, I3(), hex(COL.right));
+
+  // 촘촘하게 돌면서 가장 크게 틀어지는 곳을 찾는다.
+  let worst = 0, worstA = 0, minPerp = 90;
+  for (let k = 0; k < 720; k++) {
+    const a = k / 720 * 2 * Math.PI, c = Math.cos(a), s = Math.sin(a);
+    const nw = norm(apply(M, [c, s, 0]).slice(0, 2)), nr = norm(apply(N, [c, s, 0]).slice(0, 2));
+    const t = norm(apply(M, [-s, c, 0]).slice(0, 2));
+    const e = deg(Math.acos(Math.min(1, Math.max(-1, dot(nw, nr)))));
+    if (e > worst) { worst = e; worstA = deg(a); }
+    minPerp = Math.min(minPerp, deg(Math.acos(Math.min(1, Math.abs(dot(nw, t))))));
+  }
+  const f = x => (Math.abs(x) < 5e-4 ? 0 : x).toFixed(3).replace("-", "−").padStart(7);
+  const m2 = A => [0, 1].map(i => `[ ${f(A[i][0])} ${f(A[i][1])} ]`);
+  const mm = m2(M), nn = m2(N);
+  $("read2d").innerHTML =
+    `<b>M</b> (선형 부분)          <b>(M⁻¹)ᵀ</b>\n${mm[0]}    ${nn[0]}\n${mm[1]}    ${nn[1]}\n` +
+    `<span class="wrong">M·n</span>과 접선 사이 각: 최소 ${minPerp.toFixed(1)}° (90°여야 한다)\n` +
+    `<span class="wrong">M·n</span>과 <span class="right">(M⁻¹)ᵀ·n</span> 사이 각: 최대 ${worst.toFixed(1)}°` +
+    (worst > 0.05 ? ` (원래 원에서 ${worstA.toFixed(1)}° 방향 점)` : " — 두 방식의 방향이 같다");
+  $("sx-v").textContent = (+$("sx").value).toFixed(2);
+  $("sy-v").textContent = (+$("sy").value).toFixed(2);
+  $("alpha-v").textContent = `${$("alpha").value.replace("-", "−")}°`;
+}
+
+// =====================================================================
+// 2. 3D 패널
+// =====================================================================
+const c3d = $("c3d");
+const g3 = context(c3d);
+
+const VS3 = `#version 300 es
+uniform mat4 uProj, uView, uModel;
+uniform mat3 uNormalMat;   // 왼쪽 절반: mat3(uModel), 오른쪽 절반: transpose(inverse(mat3(uModel)))
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+out vec3 vN;
+out vec3 vWorld;
+void main() {
+  vec4 w = uModel * vec4(aPos, 1.0);
+  vWorld = w.xyz;
+  vN = uNormalMat * aNormal;
+  gl_Position = uProj * uView * w;
+}`;
+const FS3 = `#version 300 es
+precision highp float;
+uniform vec3 uLightDir;    // 표면에서 빛 쪽으로 (정규화됨)
+uniform vec3 uEye;
+uniform bool uShowN;
+in vec3 vN;
+in vec3 vWorld;
+out vec4 outColor;
+vec3 linearToSrgb(vec3 l) {
+  l = clamp(l, 0.0, 1.0);
+  return mix(l * 12.92, 1.055 * pow(l, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), l));
+}
+void main() {
+  vec3 n = normalize(vN);                 // 보간된 법선은 길이가 1이 아니다
+  if (uShowN) { outColor = vec4(n * 0.5 + 0.5, 1.0); return; }
+  vec3 v = normalize(uEye - vWorld);
+  vec3 h = normalize(uLightDir + v);
+  vec3 albedo = vec3(0.70, 0.36, 0.16);   // 선형 값
+  float ndl = max(dot(n, uLightDir), 0.0);
+  float spec = ndl > 0.0 ? pow(max(dot(n, h), 0.0), 80.0) : 0.0;
+  vec3 c = albedo * (0.04 + 0.96 * ndl) + vec3(0.5) * spec;
+  outColor = vec4(linearToSrgb(c), 1.0);  // 계산은 선형으로, 출력할 때 sRGB로 (0-1편)
+}`;
+const P3 = program(g3, VS3, FS3);
+
+// UV 구: 단위 구라서 위치와 법선이 같다.
+const sphere = (() => {
+  const SU = 96, SV = 64, v = [], idx = [];
+  for (let j = 0; j <= SV; j++) {
+    const th = j / SV * Math.PI;
+    for (let i = 0; i <= SU; i++) {
+      const ph = i / SU * 2 * Math.PI;
+      const x = Math.sin(th) * Math.cos(ph), y = Math.cos(th), z = Math.sin(th) * Math.sin(ph);
+      v.push(x, y, z, x, y, z);
+    }
+  }
+  for (let j = 0; j < SV; j++) for (let i = 0; i < SU; i++) {
+    const a = j * (SU + 1) + i, b = a + SU + 1;
+    idx.push(a, b, a + 1, a + 1, b, b + 1);
+  }
+  const vao = g3.createVertexArray();
+  g3.bindVertexArray(vao);
+  const vb = g3.createBuffer();
+  g3.bindBuffer(g3.ARRAY_BUFFER, vb);
+  g3.bufferData(g3.ARRAY_BUFFER, new Float32Array(v), g3.STATIC_DRAW);
+  g3.enableVertexAttribArray(0); g3.vertexAttribPointer(0, 3, g3.FLOAT, false, 24, 0);
+  g3.enableVertexAttribArray(1); g3.vertexAttribPointer(1, 3, g3.FLOAT, false, 24, 12);
+  const ib = g3.createBuffer();
+  g3.bindBuffer(g3.ELEMENT_ARRAY_BUFFER, ib);
+  g3.bufferData(g3.ELEMENT_ARRAY_BUFFER, new Uint32Array(idx), g3.STATIC_DRAW);
+  g3.bindVertexArray(null);
+  return { vao, count: idx.length };
+})();
+
+const EYE = [0, 0, 8.5];
+const LIGHT = norm([-0.5, 0.65, 0.6]);
+const v3 = { W: 0, H: 0, dpr: 1 };
+function resize3() {
+  const r = c3d.getBoundingClientRect();
+  v3.W = r.width; v3.H = r.height; v3.dpr = window.devicePixelRatio || 1;
+  c3d.width = Math.round(v3.W * v3.dpr); c3d.height = Math.round(v3.H * v3.dpr);
+  draw3();
+}
+function model3() {
+  const yaw = +$("yaw").value * Math.PI / 180, pitch = +$("pitch").value * Math.PI / 180;
+  // M = R · S : 먼저 물체의 축을 따라 늘이고, 그다음 돌린다 (TRS에서 T가 빠진 꼴)
+  return mul(mul(rotX(pitch), rotY(yaw)), scale3(+$("sx").value, +$("sy").value, 1));
+}
+function draw3() {
+  if (!v3.W) return;
+  const M = model3();
+  const halfW = Math.floor(c3d.width / 2);
+  const proj = perspective(36 * Math.PI / 180, halfW / c3d.height, 0.5, 30);
+  const view = translate3(-EYE[0], -EYE[1], -EYE[2]);
+  g3.enable(g3.DEPTH_TEST);
+  g3.clearColor(0.08, 0.08, 0.08, 1);
+  g3.viewport(0, 0, c3d.width, c3d.height);
+  g3.clear(g3.COLOR_BUFFER_BIT | g3.DEPTH_BUFFER_BIT);
+  g3.useProgram(P3.p);
+  g3.uniformMatrix4fv(P3.u.uProj, false, toGL(proj));
+  g3.uniformMatrix4fv(P3.u.uView, false, toGL(view));
+  g3.uniformMatrix4fv(P3.u.uModel, false, toGL(M));
+  g3.uniform3fv(P3.u.uLightDir, LIGHT);
+  g3.uniform3fv(P3.u.uEye, EYE);
+  g3.uniform1i(P3.u.uShowN, $("showN").checked ? 1 : 0);
+  g3.bindVertexArray(sphere.vao);
+  const halves = [[0, upper3(M)], [halfW, normalMatrix(M)]];
+  for (const [x, NM] of halves) {
+    g3.viewport(x, 0, halfW, c3d.height);
+    g3.uniformMatrix3fv(P3.u.uNormalMat, false, toGL(NM));
+    g3.drawElements(g3.TRIANGLES, sphere.count, g3.UNSIGNED_INT, 0);
+  }
+  const N = normalMatrix(M);
+  const f = x => (Math.abs(x) < 5e-4 ? 0 : x).toFixed(3).replace("-", "−").padStart(7);
+  $("read3d").innerHTML = `<b>(M⁻¹)ᵀ</b> (오른쪽 절반의 uNormalMat)\n` + N.map(r => `[ ${r.map(f).join(" ")} ]`).join("\n");
+  $("yaw-v").textContent = `${(+$("yaw").value).toFixed(0).replace("-", "−")}°`;
+  $("pitch-v").textContent = `${$("pitch").value.replace("-", "−")}°`;
+}
+
+// ---------- 조작 ----------
+function drawAll() { draw2(); draw3(); }
+for (const id of ["sx", "sy"]) $(id).addEventListener("input", drawAll);
+$("alpha").addEventListener("input", draw2);
+for (const r of document.querySelectorAll('input[name=nshow]')) r.addEventListener("change", draw2);
+for (const id of ["yaw", "pitch", "showN"]) $(id).addEventListener("input", draw3);
+for (const b of document.querySelectorAll("[data-preset]")) b.addEventListener("click", () => {
+  const [x, y] = b.dataset.preset.split(",");
+  $("sx").value = x; $("sy").value = y; drawAll();
+});
+let raf = 0, last = 0;
+$("spin").addEventListener("change", e => {
+  cancelAnimationFrame(raf);
+  if (!e.target.checked) return;
+  last = performance.now();
+  let v = +$("yaw").value;   // 슬라이더는 정수 눈금이라 소수 누적은 따로 한다
+  const step = now => {
+    v += (now - last) * 0.03;
+    if (v > 180) v -= 360;
+    $("yaw").value = v; last = now;
+    draw3();
+    raf = requestAnimationFrame(step);
+  };
+  raf = requestAnimationFrame(step);
+});
+new ResizeObserver(resize2).observe(c2d);
+new ResizeObserver(resize3).observe(c3d);
+window.__demo = { model2, model3, normalMatrix, inverse3 };
+</script>
+</body>
+</html>

@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex, indexifembedded">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>0-4 데모: 그림자 광선과 epsilon (shadow acne)</title>
+<style>
+  :root {
+    --bg: #1c1c1c;
+    --panel: #242424;
+    --line: #3a3a3a;
+    --text: #e6e6e6;
+    --muted: #a0a0a0;
+    --accent: #7fb2ff;
+    --acne: #ff3df0;
+    --leak: #2ee6ff;
+    --bad: #ff8a8a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Segoe UI", sans-serif;
+  }
+  main { max-width: 960px; margin: 0 auto; padding: 16px 16px 48px; }
+  h1 { font-size: 20px; margin: 8px 0 4px; }
+  h2 { font-size: 16px; margin: 0 0 4px; }
+  p { margin: 4px 0; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .bar {
+    position: sticky; top: 0; z-index: 5;
+    display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center;
+    padding: 10px 0; background: var(--bg); border-bottom: 1px solid var(--line);
+    margin-bottom: 16px; font-size: 14px;
+  }
+  button, select, .seg label {
+    font: inherit; color: var(--text); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 6px; padding: 4px 12px; cursor: pointer;
+  }
+  .seg { display: inline-flex; }
+  .seg input { position: absolute; opacity: 0; pointer-events: none; }
+  .seg label { border-radius: 0; margin-left: -1px; }
+  .seg label:first-of-type { border-radius: 6px 0 0 6px; margin-left: 0; }
+  .seg label:last-of-type { border-radius: 0 6px 6px 0; }
+  .seg input:checked + label { background: #2d4a73; border-color: var(--accent); }
+  .seg input:focus-visible + label { outline: 2px solid var(--accent); }
+  label.inl { display: inline-flex; gap: 6px; align-items: center; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; margin-bottom: 16px; }
+  .stage { margin: 10px 0 6px; }
+  #gl { display: block; width: 100%; aspect-ratio: 16 / 10; border-radius: 4px; image-rendering: pixelated; }
+  @media (max-width: 600px) { #gl { aspect-ratio: 4 / 3; } .bar { position: static; } }
+  .eps { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 12px 0 4px; }
+  .eps input[type=range] { flex: 1 1 280px; }
+  .big { font: 600 18px ui-monospace, Menlo, monospace; min-width: 9em; }
+  .ticks { display: flex; justify-content: space-between; font: 11px ui-monospace, Menlo, monospace; color: var(--muted); padding: 0 2px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; font-size: 14px; margin-top: 8px; }
+  .read { font: 13px/1.6 ui-monospace, Menlo, monospace; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 2px 16px; margin-top: 10px; }
+  .read .k { color: var(--muted); }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+  .acne { color: var(--acne); } .leak { color: var(--leak); }
+  .err { color: var(--bad); }
+  .presets { display: flex; flex-wrap: wrap; gap: 6px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>그림자 광선과 epsilon: shadow acne</h1>
+  <p class="muted">프레임 해부 0-4 「광선 하나 쏘기」 데모. 픽셀마다 교차점 P에서 빛 쪽으로 그림자 광선을 쏘고, t ∈ (ε, 빛까지 거리)에서 무언가 맞으면 그림자로 칠한다.
+    셰이더는 32비트 float로 계산한다. ε을 0에 가깝게 내리면 교차점이 제 표면 바로 아래에 찍힌 픽셀이 자기 자신에게 가려져 얼룩(shadow acne)이 생긴다. 너무 크게 올리면 바닥 가까이 떠 있는 얇은 판의 그림자가 사라진다.</p>
+
+  <div class="bar">
+    <span class="seg" role="radiogroup" aria-label="자기 교차를 피하는 방법">
+      <input type="radio" name="method" id="m-tmin" value="0" checked><label for="m-tmin">t<sub>min</sub> = ε</label>
+      <input type="radio" name="method" id="m-off" value="1"><label for="m-off">원점을 P + ε·n으로</label>
+    </span>
+    <span class="seg" role="radiogroup" aria-label="카메라">
+      <input type="radio" name="cam" id="c-wide" value="wide" checked><label for="c-wide">전체</label>
+      <input type="radio" name="cam" id="c-zoom" value="zoom"><label for="c-zoom">접점 확대</label>
+    </span>
+    <label class="inl"><input type="checkbox" id="debug"> 틀린 픽셀 색칠</label>
+    <label class="inl">해상도
+      <select id="res">
+        <option value="1" selected>화면</option>
+        <option value="0.5">½</option>
+        <option value="0.25">¼</option>
+      </select>
+    </label>
+  </div>
+
+  <section>
+    <div class="stage"><canvas id="gl" aria-label="바닥 위의 구와 얇은 판, 그리고 그 그림자. epsilon에 따라 얼룩이나 빛 샘이 생긴다."></canvas></div>
+
+    <div class="eps">
+      <label for="eps">ε</label>
+      <input type="range" id="eps" min="-8" max="0" step="0.05" value="-3" aria-describedby="eps-v">
+      <span class="big" id="eps-v"></span>
+    </div>
+    <div class="ticks"><span>0</span><span>10⁻⁷</span><span>10⁻⁶</span><span>10⁻⁵</span><span>10⁻⁴</span><span>10⁻³</span><span>10⁻²</span><span>10⁻¹</span><span>1</span></div>
+    <div class="controls">
+      <span class="presets">
+        <button data-eps="-8">ε = 0</button>
+        <button data-eps="-3">ε = 10⁻³</button>
+        <button data-eps="-0.3">ε ≈ 0.5</button>
+      </span>
+      <label class="inl">장면을 원점에서 떨어뜨리기
+        <select id="offset">
+          <option value="0" selected>0</option>
+          <option value="100">100</option>
+          <option value="1000">1 000</option>
+          <option value="10000">10 000</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="read" id="read"></div>
+    <p class="muted" style="margin-top:8px">
+      <span class="sw" style="background:var(--acne)"></span><b class="acne">가짜 그림자</b>: 그림자 광선이 출발한 물체 자신에게 맞은 픽셀(shadow acne).
+      <span class="sw" style="background:var(--leak);margin-left:10px"></span><b class="leak">빛 샘</b>: 실제로는 가려지는데 그림자 광선이 가리는 물체를 건너뛴 픽셀. 바닥에서 0.15만큼 떠 있는 파란 판 밑에서 잘 보인다.
+      비율은 화면 전체 픽셀에 대한 값이다.</p>
+  </section>
+
+  <p class="muted" id="status"></p>
+</main>
+
+<script>
+"use strict";
+
+const canvas = document.getElementById("gl");
+const statusEl = document.getElementById("status");
+const readEl = document.getElementById("read");
+const gl = canvas.getContext("webgl2", { antialias: false, preserveDrawingBuffer: true });
+if (!gl) {
+  statusEl.innerHTML = '<span class="err">이 브라우저는 WebGL2를 지원하지 않아 데모를 그릴 수 없다.</span>';
+  throw new Error("WebGL2 unavailable");
+}
+
+// ---------- 장면 (로컬 좌표) ----------
+const SPHERE = [0, 1, 0, 1];           // 중심 xyz, 반지름. 바닥(y = 0)에 닿아 있다
+const TILE = [1.7, 0.15, 1.1, 0.45];   // 바닥에서 0.15 떠 있는 얇은 정사각형 판: 중심 xyz, 반 변
+const LIGHT = [-4.0, 2.2, 1.0];        // 점광원 (낮게 두어 그림자를 길게)
+const CAMS = {
+  wide: { pos: [0.9, 2.0, 5.6], at: [0.6, 0.45, 0.2], fov: 45 },
+  zoom: { pos: [2.6, 1.1, 3.6], at: [1.9, 0.05, 1.0], fov: 24 },
+};
+
+const VS = `#version 300 es
+void main() {
+  vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+// 위치는 모두 자바스크립트에서 (원점 이동 + 로컬 좌표)로 계산해 넣는다.
+// 셰이더 안에서는 큰 숫자끼리 빼고 더하므로 32비트 float의 반올림 오차가 그대로 드러난다.
+const FS = `#version 300 es
+precision highp float;
+uniform vec2 uRes;
+uniform vec3 uCam, uCamU, uCamV, uCamW;
+uniform float uTanH;
+uniform vec4 uSph;          // 월드 좌표의 구
+uniform vec4 uTile;         // 월드 좌표의 얇은 판
+uniform float uGroundY;     // 월드 좌표의 바닥 높이
+uniform vec3 uLight;
+uniform float uEps;
+uniform int uMethod;        // 0: t_min = ε, 1: 원점 = P + ε·n
+uniform int uDebug;
+// 기준 답(빛 샘 판정용): 원점을 옮기지 않은 로컬 좌표
+uniform vec3 uCamL; uniform vec4 uSphL; uniform vec4 uTileL; uniform vec3 uLightL;
+out vec4 outColor;
+
+const float INF = 1e30;
+
+float hitSphere(vec3 o, vec3 d, vec4 s, float tmin, float tmax) {
+  vec3 m = o - s.xyz;
+  float hb = dot(m, d), c = dot(m, m) - s.w * s.w;   // d는 단위 벡터라 a = 1
+  float disc = hb * hb - c;
+  if (disc < 0.0) return -1.0;
+  float q = sqrt(disc);
+  float t = -hb - q;
+  if (t <= tmin || t >= tmax) { t = -hb + q; if (t <= tmin || t >= tmax) return -1.0; }
+  return t;
+}
+float hitGround(vec3 o, vec3 d, float y0, float tmin, float tmax) {
+  if (abs(d.y) < 1e-8) return -1.0;
+  float t = (y0 - o.y) / d.y;
+  return (t > tmin && t < tmax) ? t : -1.0;
+}
+
+float hitTile(vec3 o, vec3 d, vec4 b, float tmin, float tmax) {   // y = b.y인 수평 정사각형
+  if (abs(d.y) < 1e-8) return -1.0;
+  float t = (b.y - o.y) / d.y;
+  if (t <= tmin || t >= tmax) return -1.0;
+  vec3 p = o + t * d;
+  return (abs(p.x - b.x) <= b.w && abs(p.z - b.z) <= b.w) ? t : -1.0;
+}
+
+// 가장 가까운 교차. id: 0 구, 1 바닥, 2 판, −1 없음
+float nearest(vec3 o, vec3 d, vec4 sph, float gy, vec4 tile, out int id) {
+  id = -1; float t = INF, h;
+  h = hitSphere(o, d, sph, 0.0, t); if (h > 0.0) { t = h; id = 0; }
+  h = hitGround(o, d, gy, 0.0, t);  if (h > 0.0) { t = h; id = 1; }
+  h = hitTile(o, d, tile, 0.0, t);  if (h > 0.0) { t = h; id = 2; }
+  return t;
+}
+// 그림자 광선이 맞힌 물체를 비트로 돌려준다 (1: 구, 2: 바닥, 4: 판). skip에 든 물체는 검사하지 않는다
+int occluders(vec3 o, vec3 l, vec4 sph, float gy, vec4 tile, float tmin, float tmax, int skip) {
+  int m = 0;
+  if ((skip & 1) == 0 && hitSphere(o, l, sph, tmin, tmax) > 0.0) m |= 1;
+  if ((skip & 2) == 0 && hitGround(o, l, gy, tmin, tmax) > 0.0) m |= 2;
+  if ((skip & 4) == 0 && hitTile(o, l, tile, tmin, tmax) > 0.0) m |= 4;
+  return m;
+}
+vec3 normalAt(int id, vec3 p, vec3 d, vec4 sph) {
+  if (id == 0) return normalize(p - sph.xyz);
+  if (id == 1) return vec3(0.0, 1.0, 0.0);
+  return vec3(0.0, d.y < 0.0 ? 1.0 : -1.0, 0.0);     // 판은 양면: 보는 쪽으로
+}
+
+vec3 encodeSRGB(vec3 c) {
+  c = clamp(c, 0.0, 1.0);
+  return mix(12.92 * c, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+}
+
+void main() {
+  vec2 px = gl_FragCoord.xy;
+  float aspect = uRes.x / uRes.y;
+  float x = (2.0 * px.x / uRes.x - 1.0) * aspect * uTanH;
+  float y = (2.0 * px.y / uRes.y - 1.0) * uTanH;
+  vec3 d = normalize(x * uCamU + y * uCamV - uCamW);
+
+  // 1) 카메라 광선
+  int id;
+  float t = nearest(uCam, d, uSph, uGroundY, uTile, id);
+  if (id < 0) { outColor = vec4(encodeSRGB(vec3(0.02, 0.025, 0.04) + 0.05 * max(d.y, 0.0)), 1.0); return; }
+  vec3 p = uCam + t * d;
+  vec3 n = normalAt(id, p, d, uSph);
+
+  vec3 alb;
+  if (id == 1) {
+    vec2 g = (p.xz - uSph.xz);                       // 바닥 무늬는 구 기준 로컬 좌표로
+    float k = mod(floor(g.x * 2.0) + floor(g.y * 2.0), 2.0);
+    alb = mix(vec3(0.50), vec3(0.62), k);
+  } else if (id == 0) alb = vec3(0.85, 0.40, 0.14);
+  else alb = vec3(0.20, 0.45, 0.85);
+
+  // 2) 그림자 광선
+  vec3 toL = uLight - p;
+  float dist = length(toL);
+  vec3 l = toL / dist;
+  float ndl = dot(n, l);
+  int self = 1 << id;
+  int occ = 0;
+  if (ndl > 0.0) {
+    vec3 o = p; float tmin = uEps;
+    if (uMethod == 1) { o = p + uEps * n; tmin = 0.0; }
+    occ = occluders(o, l, uSph, uGroundY, uTile, tmin, dist, 0);
+  }
+  bool shadow = occ != 0;
+  bool selfHit = (occ & self) != 0;   // 볼록한 구, 평평한 바닥과 판은 자기 자신을 가릴 수 없다
+
+  // 3) 기준 답: 원점을 옮기지 않은 로컬 좌표에서, 자기 자신은 아예 검사하지 않는다
+  int idL;
+  float tL = nearest(uCamL, d, uSphL, 0.0, uTileL, idL);
+  bool truth = false;
+  if (idL == id) {
+    vec3 pL = uCamL + tL * d;
+    vec3 nL = normalAt(idL, pL, d, uSphL);
+    vec3 lL = uLightL - pL;
+    float dL = length(lL);
+    lL /= dL;
+    if (dot(nL, lL) > 0.0) truth = occluders(pL, lL, uSphL, 0.0, uTileL, 0.0, dL, 1 << idL) != 0;
+  }
+
+  vec3 col = alb * (0.08 + 0.92 * max(ndl, 0.0) * (shadow ? 0.0 : 1.0));
+  col = encodeSRGB(col);
+  if (uDebug == 1) {
+    if (selfHit) col = vec3(255.0, 61.0, 240.0) / 255.0;
+    else if (truth && !shadow) col = vec3(46.0, 230.0, 255.0) / 255.0;
+  }
+  outColor = vec4(col, 1.0);
+}`;
+
+function compile(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+const prog = gl.createProgram();
+try {
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+} catch (e) {
+  statusEl.innerHTML = '<span class="err">셰이더 오류: ' + String(e.message).replace(/</g, "&lt;") + "</span>";
+  throw e;
+}
+const U = {};
+["uRes", "uCam", "uCamU", "uCamV", "uCamW", "uTanH", "uSph", "uTile", "uGroundY", "uLight", "uEps", "uMethod", "uDebug",
+ "uCamL", "uSphL", "uTileL", "uLightL"].forEach(n => U[n] = gl.getUniformLocation(prog, n));
+const vao = gl.createVertexArray();
+
+// 비율을 세는 작은 렌더 타깃
+const CW = 320, CH = 200;
+const cTex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, cTex);
+gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, CW, CH);
+const cFbo = gl.createFramebuffer();
+gl.bindFramebuffer(gl.FRAMEBUFFER, cFbo);
+gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, cTex, 0);
+gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+const cBuf = new Uint8Array(CW * CH * 4);
+
+// ---------- 상태 ----------
+const state = { epsExp: -3, method: 0, cam: "wide", debug: false, scale: 1, offset: 0 };
+const epsValue = () => state.epsExp <= -7.999 ? 0 : 10 ** state.epsExp;
+
+const sub = (a, b) => a.map((v, i) => v - b[i]);
+const crossV = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const normV = a => { const l = Math.hypot(...a); return a.map(v => v / l); };
+function camBasis(c) {
+  const w = normV(sub(c.pos, c.at));          // 뒤
+  const u = normV(crossV([0, 1, 0], w));      // 오른쪽
+  const v = crossV(w, u);                     // 위
+  return { u, v, w };
+}
+// 32비트 float에서 |x| 근처의 칸 크기(ulp)
+function ulp32(x) {
+  x = Math.abs(x);
+  if (x === 0) return 2 ** -149;
+  return 2 ** (Math.floor(Math.log2(x)) - 23);
+}
+
+function setUniforms(W, H, debug) {
+  const c = CAMS[state.cam], B = camBasis(c), off = [state.offset, state.offset, state.offset];
+  const W3 = a => [a[0] + off[0], a[1] + off[1], a[2] + off[2]];
+  gl.useProgram(prog);
+  gl.uniform2f(U.uRes, W, H);
+  gl.uniform3fv(U.uCam, W3(c.pos));
+  gl.uniform3fv(U.uCamU, B.u); gl.uniform3fv(U.uCamV, B.v); gl.uniform3fv(U.uCamW, B.w);
+  gl.uniform1f(U.uTanH, Math.tan(c.fov * Math.PI / 360));
+  gl.uniform4fv(U.uSph, [...W3(SPHERE), SPHERE[3]]);
+  gl.uniform4fv(U.uTile, [...W3(TILE), TILE[3]]);
+  gl.uniform1f(U.uGroundY, off[1]);
+  gl.uniform3fv(U.uLight, W3(LIGHT));
+  gl.uniform1f(U.uEps, epsValue());
+  gl.uniform1i(U.uMethod, state.method);
+  gl.uniform1i(U.uDebug, debug ? 1 : 0);
+  gl.uniform3fv(U.uCamL, c.pos); gl.uniform4fv(U.uSphL, SPHERE); gl.uniform4fv(U.uTileL, TILE); gl.uniform3fv(U.uLightL, LIGHT);
+}
+
+function count() {
+  gl.bindFramebuffer(gl.FRAMEBUFFER, cFbo);
+  gl.viewport(0, 0, CW, CH);
+  setUniforms(CW, CH, true);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.readPixels(0, 0, CW, CH, gl.RGBA, gl.UNSIGNED_BYTE, cBuf);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  let acne = 0, leak = 0;
+  for (let k = 0; k < cBuf.length; k += 4) {
+    const r = cBuf[k], g = cBuf[k + 1], b = cBuf[k + 2];
+    const near = (R, G, B) => Math.abs(r - R) <= 1 && Math.abs(g - G) <= 1 && Math.abs(b - B) <= 1;
+    if (near(255, 61, 240)) acne++;
+    else if (near(46, 230, 255)) leak++;
+  }
+  return { acne: acne / (CW * CH), leak: leak / (CW * CH) };
+}
+
+function fmtEps(e) {
+  if (e === 0) return "0";
+  const ex = Math.floor(Math.log10(e)), m = e / 10 ** ex;
+  const sup = String(ex).split("").map(ch => "⁻⁰¹²³⁴⁵⁶⁷⁸⁹"["-0123456789".indexOf(ch)]).join("");
+  return `${m.toFixed(2)} × 10${sup}`;
+}
+
+let pending = false;
+function draw() {
+  if (pending) return;
+  pending = true;
+  requestAnimationFrame(() => {
+    pending = false;
+    const t0 = performance.now();
+    gl.bindVertexArray(vao);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    setUniforms(canvas.width, canvas.height, state.debug);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    const r = count();
+    const ms = performance.now() - t0;
+    const e = epsValue();
+    const mag = Math.max(state.offset * Math.sqrt(3), 1.5);   // 교차점 좌표 크기의 대략값
+    const u = ulp32(mag);
+    document.getElementById("eps-v").textContent = "ε = " + fmtEps(e);
+    readEl.innerHTML =
+      `<div><span class="k">방법</span> ${state.method === 0 ? "t ∈ (ε, 빛까지 거리)" : "원점 P + ε·n, t ∈ (0, 빛까지 거리)"}</div>` +
+      `<div><span class="k">장면 위치</span> 원점에서 (${state.offset}, ${state.offset}, ${state.offset})만큼</div>` +
+      `<div><span class="k">좌표 크기</span> ≈ ${mag < 10 ? mag.toFixed(1) : Math.round(mag)} → float32 칸 크기 ≈ ${fmtEps(u)}</div>` +
+      `<div><span class="k">ε / 칸 크기</span> ≈ ${e === 0 ? "0" : (e / u < 1 ? (e / u).toPrecision(2) : Math.round(e / u).toLocaleString("en-US"))}</div>` +
+      `<div class="acne"><span class="k">가짜 그림자</span> ${(r.acne * 100).toFixed(2)}%</div>` +
+      `<div class="leak"><span class="k">빛 샘</span> ${(r.leak * 100).toFixed(2)}%</div>`;
+    state.last = { ...r, ms, eps: e, ulp: u };
+  });
+}
+
+function resize() {
+  const rect = canvas.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.max(1, Math.round(rect.width * dpr * state.scale));
+  canvas.height = Math.max(1, Math.round(rect.height * dpr * state.scale));
+  draw();
+}
+
+// ---------- 입력 ----------
+const epsEl = document.getElementById("eps");
+epsEl.addEventListener("input", () => { state.epsExp = +epsEl.value; draw(); });
+document.querySelectorAll("[data-eps]").forEach(b => b.addEventListener("click", () => {
+  epsEl.value = b.dataset.eps; state.epsExp = +b.dataset.eps; draw();
+}));
+document.querySelectorAll('input[name="method"]').forEach(el => el.addEventListener("change", () => { state.method = +el.value; draw(); }));
+document.querySelectorAll('input[name="cam"]').forEach(el => el.addEventListener("change", () => { state.cam = el.value; draw(); }));
+document.getElementById("debug").addEventListener("change", e => { state.debug = e.target.checked; draw(); });
+document.getElementById("res").addEventListener("change", e => { state.scale = +e.target.value; resize(); });
+document.getElementById("offset").addEventListener("change", e => { state.offset = +e.target.value; draw(); });
+
+new ResizeObserver(resize).observe(canvas);
+resize();
+
+// 점검용
+window.demo = { state, count, epsValue, ulp32, set: o => { Object.assign(state, o); if ("epsExp" in o) epsEl.value = o.epsExp; draw(); } };
+</script>
+</body>
+</html>

@@ -1,0 +1,746 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex, indexifembedded">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>0-4 데모: 픽셀 하나, 광선 하나</title>
+<style>
+  :root {
+    --bg: #1c1c1c;
+    --panel: #242424;
+    --line: #3a3a3a;
+    --text: #e6e6e6;
+    --muted: #a0a0a0;
+    --accent: #7fb2ff;
+    --ray: #ffe08a;
+    --sa: #ffb454;
+    --sb: #7fb2ff;
+    --tri: #7ddc8a;
+    --pl: #b8b8b8;
+    --bad: #ff8a8a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Segoe UI", sans-serif;
+  }
+  main { max-width: 960px; margin: 0 auto; padding: 16px 16px 48px; }
+  h1 { font-size: 20px; margin: 8px 0 4px; }
+  h2 { font-size: 16px; margin: 0 0 4px; }
+  p { margin: 4px 0; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .bar {
+    position: sticky; top: 0; z-index: 5;
+    display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center;
+    padding: 10px 0; background: var(--bg); border-bottom: 1px solid var(--line);
+    margin-bottom: 16px; font-size: 14px;
+  }
+  button, select, .seg label {
+    font: inherit; color: var(--text); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 6px; padding: 4px 12px; cursor: pointer;
+  }
+  .seg { display: inline-flex; }
+  .seg input { position: absolute; opacity: 0; pointer-events: none; }
+  .seg label { border-radius: 0; margin-left: -1px; }
+  .seg label:first-of-type { border-radius: 6px 0 0 6px; margin-left: 0; }
+  .seg label:last-of-type { border-radius: 0 6px 6px 0; }
+  .seg input:checked + label { background: #2d4a73; border-color: var(--accent); }
+  .seg input:focus-visible + label { outline: 2px solid var(--accent); }
+  .bar label.inl { display: inline-flex; gap: 6px; align-items: center; }
+  input[type=range] { width: 130px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; margin-bottom: 16px; }
+  .stage { position: relative; margin: 10px 0 6px; user-select: none; }
+  #gl { display: block; width: 100%; aspect-ratio: 16 / 10; border-radius: 4px; image-rendering: pixelated; cursor: crosshair; touch-action: none; }
+  #gl:focus-visible { outline: 2px solid var(--accent); }
+  .stage canvas.overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  #slice { display: block; width: 100%; aspect-ratio: 16 / 10; border-radius: 4px; background: #181818; }
+  @media (max-width: 600px) { #gl { aspect-ratio: 4 / 3; } .bar { position: static; } }
+  .grid { display: grid; grid-template-columns: 3fr 2fr; gap: 16px; }
+  @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } #slice { aspect-ratio: 2 / 1; } }
+  .num { font-family: ui-monospace, Menlo, monospace; }
+  .read { font: 13px/1.55 ui-monospace, Menlo, monospace; }
+  .read table { border-collapse: collapse; width: 100%; margin: 6px 0; }
+  .read td, .read th { border-top: 1px solid var(--line); padding: 3px 4px; text-align: left; vertical-align: top; }
+  .read th { color: var(--muted); font-weight: normal; }
+  .read .k { color: var(--muted); }
+  .read .win { background: #33301f; }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--muted); margin-top: 6px; }
+  .err { color: var(--bad); }
+  kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>픽셀 하나, 광선 하나</h1>
+  <p class="muted">프레임 해부 0-4 「광선 하나 쏘기」 데모. 위 화면은 WebGL2 프래그먼트 셰이더가 픽셀마다 광선을 하나씩 쏘아 그린다.
+    화면의 픽셀을 누르면 그 픽셀의 광선이 아래 단면도에 그려지고, 물체마다 교차 검사 결과와 t 값이 계산 칸에 나온다.</p>
+
+  <div class="bar">
+    <span class="seg" role="radiogroup" aria-label="장면">
+      <input type="radio" name="scene" id="sc-one" value="one"><label for="sc-one">구 하나</label>
+      <input type="radio" name="scene" id="sc-full" value="full" checked><label for="sc-full">구·바닥·삼각형</label>
+    </span>
+    <span class="seg" role="radiogroup" aria-label="보기">
+      <input type="radio" name="mode" id="m-shade" value="0" checked><label for="m-shade">셰이딩</label>
+      <input type="radio" name="mode" id="m-normal" value="1"><label for="m-normal">법선</label>
+      <input type="radio" name="mode" id="m-t" value="2"><label for="m-t">t 값</label>
+    </span>
+    <label class="inl"><input type="checkbox" id="shadow" checked> 그림자 광선</label>
+    <label class="inl">세로 픽셀
+      <select id="res">
+        <option value="36">36줄</option>
+        <option value="72" selected>72줄</option>
+        <option value="160">160줄</option>
+        <option value="0">화면 해상도</option>
+      </select>
+    </label>
+    <label class="inl">세로 시야각 <input type="range" id="fov" min="20" max="120" step="1" value="60"> <span class="num" id="fov-v"></span></label>
+    <button id="play">▶ 한 줄씩 그리기</button>
+  </div>
+
+  <section>
+    <h2>광선 추적 화면</h2>
+    <p class="muted">눌러서 픽셀 고르기 · 끌면 따라감 · <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> 한 픽셀씩 · <kbd>Space</kbd> 한 줄씩 그리기</p>
+    <div class="stage">
+      <canvas id="gl" tabindex="0" aria-label="광선 추적으로 그린 장면. 누르면 그 픽셀의 광선을 단면도에 보여 준다."></canvas>
+      <canvas id="overlay" class="overlay"></canvas>
+    </div>
+  </section>
+
+  <div class="grid">
+    <section>
+      <h2>고른 광선의 단면도</h2>
+      <p class="muted">카메라와 고른 픽셀의 세로 줄 전체를 지나는 수직 평면으로 장면을 자른 그림이다. 광선은 이 평면 안에 있으므로 교차점이 모두 그대로 보인다.
+        구는 이 평면에 걸릴 때만 원으로 나타난다.</p>
+      <canvas id="slice" aria-label="고른 광선을 포함하는 수직 단면도"></canvas>
+      <div class="legend">
+        <span><span class="sw" style="background:var(--ray)"></span>광선</span>
+        <span>● 가장 가까운 교차</span>
+        <span>○ 다른 교차 후보</span>
+        <span><span class="sw" style="background:#666"></span>시야(이 단면)</span>
+        <span>┄ 그림자 광선(단면에 투영)</span>
+      </div>
+    </section>
+    <section>
+      <h2>계산</h2>
+      <div class="read" id="read"></div>
+    </section>
+  </div>
+
+  <p class="muted" id="status"></p>
+</main>
+
+<script>
+"use strict";
+
+// ---------- 작은 벡터 도구 ----------
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const len = a => Math.hypot(a[0], a[1], a[2]);
+const norm = a => mul(a, 1 / len(a));
+
+// ---------- 장면 ----------
+// 카메라는 수평으로 −z를 본다(기울이지 않음). 그래서 오른쪽 u = +x, 위 v = +y, 뒤 w = +z.
+const CAM = [0, 1.2, 4.5];
+const SHADOW_EPS = 1e-3;   // 그림자 광선의 t_min. 0-4편 7절
+const SCENES = {
+  one: {
+    spheres: [{ name: "구", c: [0, 1.2, 0], r: 1, alb: [0.9, 0.42, 0.12], css: "#ffb454" }],
+    plane: false, tri: null, light: [-4, 6, 4], bg: "dark",
+  },
+  full: {
+    spheres: [
+      { name: "구 A", c: [-0.9, 1, -0.5], r: 1, alb: [0.9, 0.42, 0.12], css: "#ffb454" },
+      { name: "구 B", c: [1.5, 0.55, 0.9], r: 0.55, alb: [0.18, 0.36, 0.9], css: "#7fb2ff" },
+    ],
+    plane: true,
+    tri: { name: "삼각형", v0: [0.3, 0.02, -2.4], v1: [3.0, 0.02, -1.7], v2: [2.0, 2.6, -2.9], alb: [0.25, 0.7, 0.3], css: "#7ddc8a" },
+    light: [-4, 6, 4], bg: "sky",
+  },
+};
+const PLANE_CSS = "#b8b8b8";
+
+// ---------- 교차 함수 (셰이더와 같은 식, 배정밀도) ----------
+function sphereTest(o, d, s) {
+  const m = sub(o, s.c);
+  const a = dot(d, d), hb = dot(m, d), c = dot(m, m) - s.r * s.r;
+  const disc = hb * hb - a * c;            // 판별식/4
+  if (disc < 0) return { disc };
+  const q = Math.sqrt(disc);
+  return { disc, t1: (-hb - q) / a, t2: (-hb + q) / a };
+}
+function planeTest(o, d) {                 // y = 0 평면, 법선 (0,1,0)
+  if (Math.abs(d[1]) < 1e-12) return { parallel: true };
+  return { t: -o[1] / d[1] };
+}
+function triTest(o, d, T) {                // Möller–Trumbore
+  const e1 = sub(T.v1, T.v0), e2 = sub(T.v2, T.v0);
+  const p = cross(d, e2);
+  const det = dot(e1, p);
+  if (Math.abs(det) < 1e-12) return { det, why: "det ≈ 0 (평행)" };
+  const inv = 1 / det;
+  const s = sub(o, T.v0);
+  const u = dot(s, p) * inv;
+  if (u < 0 || u > 1) return { det, u, why: u < 0 ? "u < 0" : "u > 1" };
+  const q = cross(s, e1);
+  const v = dot(d, q) * inv;
+  if (v < 0 || u + v > 1) return { det, u, v, why: v < 0 ? "v < 0" : "u + v > 1" };
+  return { det, u, v, t: dot(e2, q) * inv };
+}
+// 가장 가까운 교차: t ∈ (tmin, tmax)인 것 중 가장 작은 t
+function trace(scene, o, d, tmin, tmax) {
+  let best = null;
+  const take = (t, id, n, name) => { if (t > tmin && t < tmax) { tmax = t; best = { t, id, n, name }; } };
+  scene.spheres.forEach((s, k) => {
+    const r = sphereTest(o, d, s);
+    if (r.disc < 0) return;
+    const t = (r.t1 > tmin && r.t1 < tmax) ? r.t1 : r.t2;   // 가까운 근부터
+    take(t, k, mul(sub(add(o, mul(d, t)), s.c), 1 / s.r), s.name);
+  });
+  if (scene.plane) { const r = planeTest(o, d); if (!r.parallel) take(r.t, 2, [0, 1, 0], "바닥"); }
+  if (scene.tri) {
+    const r = triTest(o, d, scene.tri);
+    if (r.t !== undefined) {
+      let n = norm(cross(sub(scene.tri.v1, scene.tri.v0), sub(scene.tri.v2, scene.tri.v0)));
+      if (dot(n, d) > 0) n = mul(n, -1);
+      take(r.t, 3, n, scene.tri.name);
+    }
+  }
+  return best;
+}
+
+// ---------- WebGL2 ----------
+const canvas = document.getElementById("gl");
+const overlay = document.getElementById("overlay");
+const octx = overlay.getContext("2d");
+const slice = document.getElementById("slice");
+const sctx = slice.getContext("2d");
+const statusEl = document.getElementById("status");
+const readEl = document.getElementById("read");
+const gl = canvas.getContext("webgl2", { antialias: false, preserveDrawingBuffer: true });
+if (!gl) {
+  statusEl.innerHTML = '<span class="err">이 브라우저는 WebGL2를 지원하지 않아 데모를 그릴 수 없다.</span>';
+  throw new Error("WebGL2 unavailable");
+}
+
+const VS = `#version 300 es
+void main() {
+  // 화면을 덮는 삼각형 하나
+  vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+const FS = `#version 300 es
+precision highp float;
+uniform vec2 uRes;
+uniform vec3 uCam;
+uniform float uTanH;          // tan(세로 시야각 / 2)
+uniform int uMode;            // 0 셰이딩, 1 법선, 2 t 값
+uniform int uShadow;
+uniform int uNS;              // 구 개수
+uniform vec4 uSph[2];         // 중심 xyz, 반지름 w
+uniform vec3 uSphAlb[2];
+uniform int uPlane, uTri, uSky;
+uniform vec3 uV0, uV1, uV2, uTriAlb, uLight;
+uniform float uReveal;        // 위에서부터 그린 줄 수
+out vec4 outColor;
+
+const float INF = 1e30;
+struct Hit { float t; vec3 n; vec3 alb; int id; };
+
+void sphere(vec3 o, vec3 d, vec4 s, vec3 alb, int id, float tmin, inout Hit h) {
+  vec3 m = o - s.xyz;
+  float a = dot(d, d), hb = dot(m, d), c = dot(m, m) - s.w * s.w;
+  float disc = hb * hb - a * c;
+  if (disc < 0.0) return;                       // 빗나감
+  float q = sqrt(disc);
+  float t = (-hb - q) / a;                      // 가까운 근부터
+  if (t <= tmin || t >= h.t) {
+    t = (-hb + q) / a;                          // 안 되면 먼 근
+    if (t <= tmin || t >= h.t) return;
+  }
+  h.t = t; h.n = (o + t * d - s.xyz) / s.w; h.alb = alb; h.id = id;
+}
+
+void ground(vec3 o, vec3 d, float tmin, inout Hit h) {   // y = 0
+  if (abs(d.y) < 1e-8) return;
+  float t = -o.y / d.y;
+  if (t <= tmin || t >= h.t) return;
+  vec3 p = o + t * d;
+  float k = mod(floor(p.x) + floor(p.z), 2.0);
+  h.t = t; h.n = vec3(0.0, 1.0, 0.0); h.alb = mix(vec3(0.22), vec3(0.45), k); h.id = 2;
+}
+
+void triangle(vec3 o, vec3 d, float tmin, inout Hit h) { // Möller–Trumbore
+  vec3 e1 = uV1 - uV0, e2 = uV2 - uV0;
+  vec3 p = cross(d, e2);
+  float det = dot(e1, p);
+  if (abs(det) < 1e-8) return;
+  float inv = 1.0 / det;
+  vec3 s = o - uV0;
+  float u = dot(s, p) * inv;
+  if (u < 0.0 || u > 1.0) return;
+  vec3 q = cross(s, e1);
+  float v = dot(d, q) * inv;
+  if (v < 0.0 || u + v > 1.0) return;
+  float t = dot(e2, q) * inv;
+  if (t <= tmin || t >= h.t) return;
+  vec3 n = normalize(cross(e1, e2));
+  h.t = t; h.n = dot(n, d) > 0.0 ? -n : n; h.alb = uTriAlb; h.id = 3;
+}
+
+Hit trace(vec3 o, vec3 d, float tmin, float tmax) {
+  Hit h; h.t = tmax; h.id = -1; h.n = vec3(0.0); h.alb = vec3(0.0);
+  for (int k = 0; k < 2; k++) if (k < uNS) sphere(o, d, uSph[k], uSphAlb[k], k, tmin, h);
+  if (uPlane == 1) ground(o, d, tmin, h);
+  if (uTri == 1) triangle(o, d, tmin, h);
+  return h;
+}
+
+vec3 encodeSRGB(vec3 c) {
+  c = clamp(c, 0.0, 1.0);
+  return mix(12.92 * c, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+}
+
+void main() {
+  vec2 f = floor(gl_FragCoord.xy);
+  float i = f.x;
+  float j = uRes.y - 1.0 - f.y;                 // 위에서부터 센 줄 번호
+  if (j >= uReveal) { outColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+
+  // 픽셀 (i, j)의 중심을 지나는 광선
+  float aspect = uRes.x / uRes.y;
+  float x = (2.0 * (i + 0.5) / uRes.x - 1.0) * aspect * uTanH;
+  float y = (1.0 - 2.0 * (j + 0.5) / uRes.y) * uTanH;
+  vec3 d = normalize(vec3(x, y, -1.0));         // x·u + y·v − w, u=(1,0,0) v=(0,1,0) w=(0,0,1)
+
+  Hit h = trace(uCam, d, 0.0, INF);
+  vec3 col;
+  if (h.id < 0) {
+    col = uSky == 1 ? encodeSRGB(mix(vec3(0.010, 0.012, 0.020), vec3(0.06, 0.09, 0.16), clamp(d.y * 2.0 + 0.3, 0.0, 1.0)))
+                    : vec3(0.04);
+  } else if (uMode == 1) {
+    col = 0.5 * (h.n + 1.0);                    // 법선을 색으로: 값 그대로 보여 준다
+  } else if (uMode == 2) {
+    col = vec3(1.0 - clamp(h.t / 12.0, 0.0, 1.0));
+  } else {
+    vec3 p = uCam + h.t * d;
+    vec3 L = uLight - p;
+    float dist = length(L);
+    L /= dist;
+    float ndl = max(dot(h.n, L), 0.0);
+    float vis = 1.0;
+    if (uShadow == 1 && ndl > 0.0) {
+      Hit s = trace(p, L, ${SHADOW_EPS.toExponential()}, dist);   // 그림자 광선
+      if (s.id >= 0) vis = 0.0;
+    }
+    col = encodeSRGB(h.alb * (0.05 + 0.95 * ndl * vis));
+  }
+  outColor = vec4(col, 1.0);
+}`;
+
+function compile(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+const prog = gl.createProgram();
+try {
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+} catch (e) {
+  statusEl.innerHTML = '<span class="err">셰이더 오류: ' + String(e.message).replace(/</g, "&lt;") + "</span>";
+  throw e;
+}
+const U = {};
+["uRes", "uCam", "uTanH", "uMode", "uShadow", "uNS", "uSph", "uSphAlb", "uPlane", "uTri", "uSky",
+ "uV0", "uV1", "uV2", "uTriAlb", "uLight", "uReveal"].forEach(n => U[n] = gl.getUniformLocation(prog, n));
+const vao = gl.createVertexArray();
+
+// ---------- 상태 ----------
+const state = {
+  scene: "full", mode: 0, shadow: true, rows: 72, fov: 60,
+  W: 0, H: 0, sel: null, hover: null, reveal: Infinity, playing: false,
+};
+const sceneObj = () => SCENES[state.scene];
+const tanH = () => Math.tan(state.fov * Math.PI / 360);
+
+// 픽셀 (i, j) → 광선. j는 위에서부터 센다. 셰이더와 같은 식.
+function pixelRay(i, j) {
+  const aspect = state.W / state.H, th = tanH();
+  const x = (2 * (i + 0.5) / state.W - 1) * aspect * th;
+  const y = (1 - 2 * (j + 0.5) / state.H) * th;
+  return { x, y, d: norm([x, y, -1]) };
+}
+// 월드 점 → 그 점을 지나는 픽셀
+function projectToPixel(P) {
+  const q = sub(P, CAM), aspect = state.W / state.H, th = tanH();
+  const x = q[0] / -q[2], y = q[1] / -q[2];
+  return {
+    i: Math.min(state.W - 1, Math.max(0, Math.floor(((x / (aspect * th)) + 1) / 2 * state.W))),
+    j: Math.min(state.H - 1, Math.max(0, Math.floor((1 - y / th) / 2 * state.H))),
+  };
+}
+
+// ---------- 크기 ----------
+function resize() {
+  const r = canvas.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  let H = state.rows || Math.round(r.height * dpr);
+  let W = Math.max(1, Math.round(H * r.width / r.height));
+  if (state.W && state.sel) {   // 해상도가 바뀌면 같은 방향을 가리키는 픽셀로 옮긴다
+    const fx = (state.sel.i + 0.5) / state.W, fy = (state.sel.j + 0.5) / state.H;
+    state.sel = { i: Math.min(W - 1, Math.floor(fx * W)), j: Math.min(H - 1, Math.floor(fy * H)) };
+  }
+  state.W = W; state.H = H;
+  canvas.width = W; canvas.height = H;
+  overlay.width = Math.round(r.width * dpr); overlay.height = Math.round(r.height * dpr);
+  const sr = slice.getBoundingClientRect();
+  slice.width = Math.round(sr.width * dpr); slice.height = Math.round(sr.height * dpr);
+  draw();
+}
+
+// ---------- 그리기 ----------
+function render() {
+  const S = sceneObj();
+  gl.viewport(0, 0, state.W, state.H);
+  gl.useProgram(prog);
+  gl.bindVertexArray(vao);
+  gl.uniform2f(U.uRes, state.W, state.H);
+  gl.uniform3fv(U.uCam, CAM);
+  gl.uniform1f(U.uTanH, tanH());
+  gl.uniform1i(U.uMode, state.mode);
+  gl.uniform1i(U.uShadow, state.shadow ? 1 : 0);
+  gl.uniform1i(U.uNS, S.spheres.length);
+  const sph = new Float32Array(8), alb = new Float32Array(6);
+  S.spheres.forEach((s, k) => { sph.set([...s.c, s.r], k * 4); alb.set(s.alb, k * 3); });
+  gl.uniform4fv(U.uSph, sph);
+  gl.uniform3fv(U.uSphAlb, alb);
+  gl.uniform1i(U.uPlane, S.plane ? 1 : 0);
+  gl.uniform1i(U.uTri, S.tri ? 1 : 0);
+  gl.uniform1i(U.uSky, S.bg === "sky" ? 1 : 0);
+  if (S.tri) {
+    gl.uniform3fv(U.uV0, S.tri.v0); gl.uniform3fv(U.uV1, S.tri.v1); gl.uniform3fv(U.uV2, S.tri.v2);
+    gl.uniform3fv(U.uTriAlb, S.tri.alb);
+  }
+  gl.uniform3fv(U.uLight, S.light);
+  gl.uniform1f(U.uReveal, Math.min(state.reveal, 1e6));
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+function drawOverlay() {
+  const w = overlay.width, h = overlay.height;
+  octx.clearRect(0, 0, w, h);
+  const px = w / state.W, py = h / state.H;
+  const box = (p, color, lw) => {
+    if (!p) return;
+    const m = Math.max(px, 6);
+    const cx = (p.i + 0.5) * px, cy = (p.j + 0.5) * py;
+    octx.strokeStyle = color; octx.lineWidth = lw;
+    octx.strokeRect(cx - m / 2, cy - Math.max(py, 6) / 2, m, Math.max(py, 6));
+  };
+  if (state.hover && (!state.sel || state.hover.i !== state.sel.i || state.hover.j !== state.sel.j)) box(state.hover, "rgba(255,255,255,0.45)", 1);
+  if (state.sel) {
+    const cx = (state.sel.i + 0.5) * px, cy = (state.sel.j + 0.5) * py;
+    octx.strokeStyle = "rgba(255,224,138,0.5)"; octx.lineWidth = 1;
+    octx.beginPath(); octx.moveTo(cx, 0); octx.lineTo(cx, h); octx.stroke();   // 단면이 지나는 세로 줄
+    box(state.sel, "#ffe08a", 2);
+  }
+}
+
+// 단면: 카메라를 지나고, 고른 광선과 위쪽(+y)을 품는 수직 평면.
+// 단면 좌표 (s, y): s는 광선의 수평 방향으로 잰 거리, y는 높이.
+function drawSlice(info) {
+  const ctx = sctx, w = slice.width, h = slice.height;
+  ctx.clearRect(0, 0, w, h);
+  if (!info) return;
+  const S = sceneObj();
+  const dpr = w / slice.getBoundingClientRect().width;
+  // s ∈ [−0.6, 10.4], y ∈ [−0.8, 6.8]가 모두 들어가게 맞춘다
+  const sMin = -0.6, yMin = -0.8;
+  const k = Math.min(w / 11, h / 7.6);
+  const sMax = sMin + w / k;
+  const X = s => (s - sMin) * k, Y = y => h - (y - yMin) * k;
+  const es = info.es, ns = info.ns;
+  const toSlice = P => { const q = sub(P, CAM); return [dot(q, es), P[1]]; };
+  ctx.lineCap = "round";
+  ctx.font = `${12 * dpr}px ui-monospace, Menlo, monospace`;
+
+  // 격자
+  ctx.strokeStyle = "#262626"; ctx.lineWidth = 1;
+  for (let s = Math.ceil(sMin); s <= sMax; s++) { ctx.beginPath(); ctx.moveTo(X(s), 0); ctx.lineTo(X(s), h); ctx.stroke(); }
+  for (let y = Math.ceil(yMin); y < yMin + h / k; y++) { ctx.beginPath(); ctx.moveTo(0, Y(y)); ctx.lineTo(w, Y(y)); ctx.stroke(); }
+
+  // 시야(이 단면에서): 카메라에서 픽셀 세로 줄의 위·아래 끝으로
+  const L = Math.hypot(info.x, 1), th = tanH(), cy = CAM[1];
+  const far = (sMax + 1) / L;
+  ctx.fillStyle = "rgba(255,255,255,0.04)";
+  ctx.beginPath(); ctx.moveTo(X(0), Y(cy)); ctx.lineTo(X(L * far), Y(cy + th * far)); ctx.lineTo(X(L * far), Y(cy - th * far)); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = "#555"; ctx.lineWidth = 1 * dpr;
+  ctx.beginPath(); ctx.moveTo(X(0), Y(cy)); ctx.lineTo(X(L * far), Y(cy + th * far)); ctx.moveTo(X(0), Y(cy)); ctx.lineTo(X(L * far), Y(cy - th * far)); ctx.stroke();
+
+  // 바닥
+  if (S.plane) {
+    ctx.strokeStyle = PLANE_CSS; ctx.lineWidth = 2 * dpr;
+    ctx.beginPath(); ctx.moveTo(0, Y(0)); ctx.lineTo(w, Y(0)); ctx.stroke();
+    ctx.fillStyle = "rgba(184,184,184,0.07)"; ctx.fillRect(0, Y(0), w, h - Y(0));
+  }
+  // 구: 단면에 걸리면 원
+  S.spheres.forEach(s => {
+    const delta = dot(sub(s.c, CAM), ns);
+    if (Math.abs(delta) >= s.r) return;
+    const [cs, cyy] = toSlice(s.c);
+    const rr = Math.sqrt(s.r * s.r - delta * delta);
+    ctx.fillStyle = s.css + "22"; ctx.strokeStyle = s.css; ctx.lineWidth = 2 * dpr;
+    ctx.beginPath(); ctx.arc(X(cs), Y(cyy), rr * k, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = s.css; ctx.textAlign = "center";
+    ctx.fillText(s.name, X(cs), Y(cyy - rr) + 15 * dpr); ctx.textAlign = "left";   // 원 아래에
+  });
+  // 삼각형: 단면과 만나는 선분
+  if (S.tri) {
+    const vs = [S.tri.v0, S.tri.v1, S.tri.v2], ds = vs.map(v => dot(sub(v, CAM), ns)), pts = [];
+    for (let a = 0; a < 3; a++) {
+      const b = (a + 1) % 3;
+      if ((ds[a] < 0) !== (ds[b] < 0)) pts.push(add(vs[a], mul(sub(vs[b], vs[a]), ds[a] / (ds[a] - ds[b]))));
+    }
+    if (pts.length === 2) {
+      const [p0, p1] = pts.map(toSlice);
+      ctx.strokeStyle = S.tri.css; ctx.lineWidth = 3 * dpr;
+      ctx.beginPath(); ctx.moveTo(X(p0[0]), Y(p0[1])); ctx.lineTo(X(p1[0]), Y(p1[1])); ctx.stroke();
+      ctx.fillStyle = S.tri.css; ctx.fillText(S.tri.name, X(Math.max(p0[0], p1[0])) + 6 * dpr, Y(Math.max(p0[1], p1[1])));
+    }
+  }
+
+  // 이미지 평면(거리 1)의 이 세로 줄, 그리고 고른 픽셀이 차지하는 칸
+  const yTop = (1 - 2 * info.j / state.H) * th, yBot = (1 - 2 * (info.j + 1) / state.H) * th;
+  ctx.strokeStyle = "#888"; ctx.lineWidth = 2 * dpr;
+  ctx.beginPath(); ctx.moveTo(X(L), Y(cy + th)); ctx.lineTo(X(L), Y(cy - th)); ctx.stroke();
+  ctx.fillStyle = "rgba(255,224,138,0.12)";
+  ctx.beginPath(); ctx.moveTo(X(0), Y(cy)); ctx.lineTo(X(L * far), Y(cy + yTop * far)); ctx.lineTo(X(L * far), Y(cy + yBot * far)); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = "#ffe08a"; ctx.lineWidth = 4 * dpr;
+  ctx.beginPath(); ctx.moveTo(X(L), Y(cy + yTop)); ctx.lineTo(X(L), Y(cy + yBot)); ctx.stroke();
+  ctx.fillStyle = "#999"; ctx.fillText("이미지 평면", X(L) + 5 * dpr, Y(cy - th) + 14 * dpr);
+
+  // 광선
+  const dS = [dot(info.d, es), info.d[1]];
+  const tEnd = info.hit ? info.hit.t : 40;
+  ctx.strokeStyle = "#ffe08a"; ctx.lineWidth = 2 * dpr;
+  ctx.beginPath(); ctx.moveTo(X(0), Y(cy)); ctx.lineTo(X(dS[0] * tEnd), Y(cy + dS[1] * tEnd)); ctx.stroke();
+  if (info.hit) {   // 가장 가까운 교차 뒤로는 옅게
+    ctx.strokeStyle = "rgba(255,224,138,0.25)"; ctx.setLineDash([4 * dpr, 4 * dpr]);
+    ctx.beginPath(); ctx.moveTo(X(dS[0] * tEnd), Y(cy + dS[1] * tEnd)); ctx.lineTo(X(dS[0] * 40), Y(cy + dS[1] * 40)); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  // 카메라
+  ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(X(0), Y(cy), 4 * dpr, 0, Math.PI * 2); ctx.fill();
+  ctx.fillText("카메라 o", X(0) + 6 * dpr, Y(cy) - 8 * dpr);
+
+  // 그림자 광선(단면에 투영)
+  if (info.hit && info.shadow) {
+    const P = info.P, [ps, py] = toSlice(P), [ls, ly] = toSlice(S.light);
+    ctx.strokeStyle = info.shadow.hit ? "#ff8a8a" : "#fff3c4"; ctx.lineWidth = 1.5 * dpr; ctx.setLineDash([6 * dpr, 5 * dpr]);
+    ctx.beginPath(); ctx.moveTo(X(ps), Y(py)); ctx.lineTo(X(ls), Y(ly)); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = "#fff3c4"; ctx.beginPath(); ctx.arc(X(ls), Y(ly), 5 * dpr, 0, Math.PI * 2); ctx.fill();
+    ctx.fillText("빛(투영)", Math.max(X(ls) + 7 * dpr, 4 * dpr), Math.max(Y(ly) + 4 * dpr, 14 * dpr));
+    if (info.shadow.hit) {
+      const [bs, by] = toSlice(add(P, mul(info.shadow.L, info.shadow.hit.t)));
+      ctx.strokeStyle = "#ff8a8a"; ctx.lineWidth = 2 * dpr;
+      ctx.beginPath(); ctx.moveTo(X(bs) - 5 * dpr, Y(by) - 5 * dpr); ctx.lineTo(X(bs) + 5 * dpr, Y(by) + 5 * dpr);
+      ctx.moveTo(X(bs) + 5 * dpr, Y(by) - 5 * dpr); ctx.lineTo(X(bs) - 5 * dpr, Y(by) + 5 * dpr); ctx.stroke();
+    }
+  }
+
+  // 교차 후보
+  info.cands.forEach(c => {
+    if (!(c.t > 0) || c.t > 40) return;
+    const sx = X(dS[0] * c.t), sy = Y(cy + dS[1] * c.t);
+    const win = info.hit && Math.abs(c.t - info.hit.t) < 1e-9;
+    ctx.lineWidth = 2 * dpr; ctx.strokeStyle = c.css; ctx.fillStyle = win ? c.css : "#181818";
+    ctx.beginPath(); ctx.arc(sx, sy, (win ? 6 : 5) * dpr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = win ? "#fff" : "#aaa";
+    ctx.fillText(`t=${c.t.toFixed(2)}`, sx + 8 * dpr, sy + (c.lbl || 0) * dpr + 16 * dpr);
+  });
+  // 법선
+  if (info.hit) {
+    const [ps, py] = toSlice(info.P), nS = [dot(info.hit.n, es), info.hit.n[1]];
+    const nl = 0.7;
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5 * dpr;
+    ctx.beginPath(); ctx.moveTo(X(ps), Y(py)); ctx.lineTo(X(ps + nS[0] * nl), Y(py + nS[1] * nl)); ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.fillText("n", X(ps + nS[0] * nl) + 4 * dpr, Y(py + nS[1] * nl));
+  }
+}
+
+const f3 = v => `(${v.map(a => (Math.abs(a) < 5e-4 ? 0 : a).toFixed(3)).join(", ")})`;
+const f = (a, n = 3) => (Math.abs(a) < 0.5 * 10 ** -n ? 0 : a).toFixed(n);
+
+function analyse() {
+  if (!state.sel) return null;
+  const S = sceneObj();
+  const { i, j } = state.sel;
+  const { x, y, d } = pixelRay(i, j);
+  const es = norm([x, 0, -1]);                 // 광선의 수평 방향
+  const ns = norm(cross(es, [0, 1, 0]));       // 단면 평면의 법선
+  const cands = [], rows = [];
+  S.spheres.forEach(s => {
+    const r = sphereTest(CAM, d, s);
+    if (r.disc < 0) { rows.push({ name: s.name, css: s.css, text: `Δ = ${f(r.disc)} < 0 → 빗나감` }); return; }
+    rows.push({ name: s.name, css: s.css, text: `Δ = ${f(r.disc)}<br>t₁ = ${f(r.t1)}, t₂ = ${f(r.t2)}`, t: r.t1 > 0 ? r.t1 : (r.t2 > 0 ? r.t2 : undefined) });
+    cands.push({ t: r.t1, css: s.css }, { t: r.t2, css: s.css, lbl: -22 });
+  });
+  if (S.plane) {
+    const r = planeTest(CAM, d);
+    if (r.parallel) rows.push({ name: "바닥", css: PLANE_CSS, text: "평행 → 빗나감" });
+    else {
+      rows.push({ name: "바닥", css: PLANE_CSS, text: `t = ${f(r.t)}${r.t <= 0 ? " ≤ 0 → 카메라 뒤" : ""}`, t: r.t > 0 ? r.t : undefined });
+      cands.push({ t: r.t, css: PLANE_CSS });
+    }
+  }
+  if (S.tri) {
+    const r = triTest(CAM, d, S.tri);
+    if (r.t === undefined) {
+      const uv = r.u === undefined ? "" : `u = ${f(r.u)}` + (r.v === undefined ? "" : `, v = ${f(r.v)}`) + "<br>";
+      rows.push({ name: S.tri.name, css: S.tri.css, text: `${uv}${r.why} → 빗나감` });
+    } else {
+      rows.push({ name: S.tri.name, css: S.tri.css, text: `u = ${f(r.u)}, v = ${f(r.v)}<br>t = ${f(r.t)}`, t: r.t > 0 ? r.t : undefined });
+      cands.push({ t: r.t, css: S.tri.css });
+    }
+  }
+  const hit = trace(S, CAM, d, 0, Infinity);
+  let P = null, shadow = null;
+  if (hit) {
+    P = add(CAM, mul(d, hit.t));
+    const toL = sub(S.light, P), dist = len(toL), Ld = mul(toL, 1 / dist);
+    const ndl = dot(hit.n, Ld);
+    shadow = { L: Ld, dist, ndl, hit: ndl > 0 ? trace(S, P, Ld, SHADOW_EPS, dist) : null };
+  }
+  return { i, j, x, y, d, es, ns, cands, rows, hit, P, shadow };
+}
+
+function drawReadout(info) {
+  if (!info) { readEl.innerHTML = '<p class="muted">화면의 픽셀을 눌러 보자.</p>'; return; }
+  const a = state.W / state.H;
+  let html = `<div><span class="k">픽셀</span> (i, j) = (${info.i}, ${info.j}) <span class="k">/ ${state.W}×${state.H}</span></div>`;
+  html += `<div><span class="k">x =</span> (2·${info.i + 0.5}/${state.W} − 1)·${a.toFixed(3)}·tan(${state.fov / 2}°) = ${f(info.x)}</div>`;
+  html += `<div><span class="k">y =</span> (1 − 2·${info.j + 0.5}/${state.H})·tan(${state.fov / 2}°) = ${f(info.y)}</div>`;
+  html += `<div><span class="k">o =</span> ${f3(CAM)}</div>`;
+  html += `<div><span class="k">d =</span> normalize(x, y, −1) = ${f3(info.d)}</div>`;
+  html += `<table><tr><th>물체</th><th>검사 (t ∈ (0, ∞))</th></tr>`;
+  info.rows.forEach(r => {
+    const win = info.hit && r.t !== undefined && Math.abs(r.t - info.hit.t) < 1e-9;
+    html += `<tr class="${win ? "win" : ""}"><td><span class="sw" style="background:${r.css}"></span>${r.name}</td><td>${r.text}${win ? " ← 가장 가까움" : ""}</td></tr>`;
+  });
+  html += `</table>`;
+  if (!info.hit) {
+    html += `<div>아무것도 맞지 않음 → 배경색</div>`;
+  } else {
+    html += `<div><span class="k">맞은 물체</span> ${info.hit.name}, t = ${f(info.hit.t)}</div>`;
+    html += `<div><span class="k">P = o + t·d =</span> ${f3(info.P)}</div>`;
+    html += `<div><span class="k">n =</span> ${f3(info.hit.n)}</div>`;
+    const sh = info.shadow;
+    html += `<div style="margin-top:6px"><span class="k">그림자 광선</span> 원점 P, 방향 l = ${f3(sh.L)}</div>`;
+    html += `<div><span class="k">n·l =</span> ${f(sh.ndl)}${sh.ndl <= 0 ? " ≤ 0 → 빛을 등진 면, 쏘지 않음" : ""}</div>`;
+    if (sh.ndl > 0) {
+      html += `<div><span class="k">t ∈ (</span>${SHADOW_EPS}, ${f(sh.dist)}<span class="k">)</span> → ` +
+        (sh.hit ? `<span style="color:var(--bad)">${sh.hit.name}에 가려짐 (t = ${f(sh.hit.t)})</span>` : "빛이 보임") + `</div>`;
+    }
+    if (!state.shadow) html += `<div class="muted">(그림자 광선이 꺼져 있어 화면에는 반영되지 않음)</div>`;
+  }
+  readEl.innerHTML = html;
+}
+
+function draw() {
+  if (!state.W) return;
+  const t0 = performance.now();
+  render();
+  const info = analyse();
+  drawOverlay();
+  drawSlice(info);
+  drawReadout(info);
+  state.lastMs = performance.now() - t0;
+}
+
+// ---------- 입력 ----------
+function pickFromEvent(e) {
+  const r = canvas.getBoundingClientRect();
+  const i = Math.floor((e.clientX - r.left) / r.width * state.W);
+  const j = Math.floor((e.clientY - r.top) / r.height * state.H);
+  if (i < 0 || j < 0 || i >= state.W || j >= state.H) return null;
+  return { i, j };
+}
+let dragging = false;
+canvas.addEventListener("pointerdown", e => {
+  dragging = true; canvas.setPointerCapture(e.pointerId);
+  const p = pickFromEvent(e); if (p) { state.sel = p; draw(); }
+});
+canvas.addEventListener("pointermove", e => {
+  const p = pickFromEvent(e);
+  if (dragging && p) { state.sel = p; draw(); return; }
+  state.hover = p; drawOverlay();
+});
+canvas.addEventListener("pointerup", () => { dragging = false; });
+canvas.addEventListener("pointerleave", () => { state.hover = null; drawOverlay(); });
+canvas.addEventListener("keydown", e => {
+  const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  if (!dir) return;
+  e.preventDefault();
+  const s = state.sel || { i: state.W >> 1, j: state.H >> 1 };
+  state.sel = { i: Math.min(state.W - 1, Math.max(0, s.i + dir[0])), j: Math.min(state.H - 1, Math.max(0, s.j + dir[1])) };
+  draw();
+});
+
+function defaultSelection() {
+  const S = sceneObj(), s = S.spheres[0];
+  state.sel = projectToPixel(add(s.c, [-0.35 * s.r, 0.45 * s.r, 0]));
+}
+document.querySelectorAll('input[name="scene"]').forEach(el => el.addEventListener("change", () => {
+  state.scene = el.value; defaultSelection(); draw();
+}));
+document.querySelectorAll('input[name="mode"]').forEach(el => el.addEventListener("change", () => { state.mode = +el.value; draw(); }));
+document.getElementById("shadow").addEventListener("change", e => { state.shadow = e.target.checked; draw(); });
+document.getElementById("res").addEventListener("change", e => { state.rows = +e.target.value; resize(); });
+const fovEl = document.getElementById("fov"), fovV = document.getElementById("fov-v");
+fovEl.addEventListener("input", () => { state.fov = +fovEl.value; fovV.textContent = state.fov + "°"; draw(); });
+fovV.textContent = state.fov + "°";
+
+// 한 줄씩 그리기: 위에서부터 줄을 하나씩 채운다
+const playBtn = document.getElementById("play");
+function play() {
+  if (state.playing) return;
+  state.playing = true; playBtn.disabled = true;
+  const dur = 2500, t0 = performance.now();
+  const step = now => {
+    const p = Math.min(1, (now - t0) / dur);
+    state.reveal = Math.floor(p * state.H);
+    render(); drawOverlay();
+    if (p < 1) requestAnimationFrame(step);
+    else { state.reveal = Infinity; state.playing = false; playBtn.disabled = false; draw(); }
+  };
+  state.reveal = 0;
+  requestAnimationFrame(step);
+}
+playBtn.addEventListener("click", play);
+window.addEventListener("keydown", e => {
+  if (e.code === "Space" && !/INPUT|SELECT|BUTTON/.test(document.activeElement.tagName)) { e.preventDefault(); play(); }
+});
+
+new ResizeObserver(resize).observe(canvas);
+resize();
+defaultSelection();
+draw();
+
+// 점검용
+window.demo = { state, pixelRay, analyse, trace, SCENES, CAM, draw, select: (i, j) => { state.sel = { i, j }; draw(); return analyse(); } };
+</script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://framehaebu.github.io/sitemap.xml
