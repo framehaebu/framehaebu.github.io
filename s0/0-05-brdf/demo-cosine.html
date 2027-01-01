@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex, indexifembedded">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>0-5 데모: 비스듬한 빛, 비스듬한 눈</title>
+<style>
+  :root { --bg: #1c1c1c; --panel: #242424; --line: #3a3a3a; --text: #e6e6e6; --muted: #a0a0a0; --accent: #7fb2ff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Segoe UI", sans-serif; }
+  main { max-width: 960px; margin: 0 auto; padding: 16px 16px 48px; }
+  h1 { font-size: 20px; margin: 8px 0 4px; }
+  h2 { font-size: 16px; margin: 0 0 4px; }
+  p { margin: 4px 0; }
+  .muted { color: var(--muted); font-size: 13px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; margin-bottom: 16px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+  canvas { display: block; width: 100%; aspect-ratio: 1 / 1; border-radius: 4px; background: #181818; margin-top: 8px; }
+  label.inl { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; }
+  input[type=range] { width: 180px; }
+  .num { font-family: ui-monospace, Menlo, monospace; }
+  .read { font: 13px/1.6 ui-monospace, Menlo, monospace; margin-top: 8px; }
+  .read b { color: #ffd166; font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>비스듬한 빛, 비스듬한 눈</h1>
+  <p class="muted">프레임 해부 0-5 「빛과 표면」 데모. 왼쪽은 빛이 비스듬히 들어올 때 면에 닿는 빛이 줄어드는 이유(코사인 법칙), 오른쪽은 램버트 면을 비스듬히 봐도 밝기가 그대로인 이유(복사휘도)를 보여 준다.</p>
+  <div class="grid">
+    <section>
+      <h2>들어오는 빛: 조도 E</h2>
+      <p class="muted">나란한 광선 다발의 폭은 그대로다. 면이 기울면 같은 다발이 더 넓은 면적에 퍼진다.</p>
+      <label class="inl">입사각 θᵢ <input type="range" id="thi" min="0" max="85" step="1" value="0"> <span class="num" id="thi-v"></span></label>
+      <canvas id="cin" aria-label="광선 다발이 기울어진 각도로 면에 닿는 그림"></canvas>
+      <div class="read" id="rin"></div>
+    </section>
+    <section>
+      <h2>나가는 빛: 램버트 면을 보는 눈</h2>
+      <p class="muted">램버트 면이 어느 방향으로 내보내는 빛의 세기는 cos θₒ에 비례한다. 그런데 눈에 보이는 면의 크기도 cos θₒ만큼 줄어든다.</p>
+      <label class="inl">보는 각 θₒ <input type="range" id="tho" min="0" max="85" step="1" value="0"> <span class="num" id="tho-v"></span></label>
+      <canvas id="cout" aria-label="램버트 면을 비스듬히 보는 눈과 세기 분포"></canvas>
+      <div class="read" id="rout"></div>
+    </section>
+  </div>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const S = { thi: 0, tho: 0 };
+const D = Math.PI / 180;
+const FONT = '-apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
+
+function prep(c) {
+  const r = c.getBoundingClientRect(), d = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.round(r.width * d), h = Math.round(r.height * d);
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  const x = c.getContext("2d"); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, w, h);
+  return { x, W: w, H: h };
+}
+function arrow(x, ax, ay, bx, by, col, lw) {
+  const a = Math.atan2(by - ay, bx - ax), h = lw * 4 + 4;
+  x.strokeStyle = col; x.fillStyle = col; x.lineWidth = lw;
+  x.beginPath(); x.moveTo(ax, ay); x.lineTo(bx - Math.cos(a) * h * 0.8, by - Math.sin(a) * h * 0.8); x.stroke();
+  x.beginPath(); x.moveTo(bx, by); x.lineTo(bx - h * Math.cos(a - 0.4), by - h * Math.sin(a - 0.4)); x.lineTo(bx - h * Math.cos(a + 0.4), by - h * Math.sin(a + 0.4)); x.fill();
+}
+
+// 왼쪽: 폭이 일정한 광선 다발이 면에 닿는다. 면의 길이를 고정하고, 면에 떨어지는 광선 수를 센다.
+function drawIn() {
+  const { x, W, H } = prep($("cin")), u = W / 600;
+  const th = S.thi * D, cx = W / 2, cy = H * 0.72, half = 130 * u;     // 면: 길이 260
+  const N = 13, spacing = 2 * half / N;                                  // 정면일 때 면에 13개가 떨어지는 간격
+  const dir = [Math.sin(th), Math.cos(th)];                              // 광선 진행 방향(화면 아래쪽 성분 양수)
+  const perp = [Math.cos(th), -Math.sin(th)];
+  let hits = 0;
+  for (let k = -30; k <= 30; k++) {
+    const off = (k + 0.5) * spacing;
+    // 다발에 수직인 선 위의 점 (면 중심을 지나는 선 기준) → 바닥(y=cy)과 만나는 점
+    const px = cx + perp[0] * off, py = cy + perp[1] * off;
+    const t = (cy - py) / dir[1], hx = px + dir[0] * t;
+    const on = Math.abs(hx - cx) <= half;
+    const sx = hx - dir[0] * 460 * u, sy = cy - dir[1] * 460 * u;
+    if (Math.abs(hx - cx) > W) continue;
+    x.globalAlpha = on ? 1 : 0.22;
+    arrow(x, sx, sy, hx, cy, "#ffe08a", 2 * u);
+    if (on) { hits++; x.fillStyle = "#ffe08a"; x.beginPath(); x.arc(hx, cy, 4.5 * u, 0, 2 * Math.PI); x.fill(); }
+  }
+  x.globalAlpha = 1;
+  // 땅과 면
+  x.fillStyle = "#262626"; x.fillRect(0, cy, W, H - cy);
+  x.fillStyle = `rgb(${Math.round(60 + 170 * Math.cos(th))},${Math.round(50 + 140 * Math.cos(th))},${Math.round(30 + 60 * Math.cos(th))})`;
+  x.fillRect(cx - half, cy, 2 * half, 14 * u);
+  x.strokeStyle = "#e6e6e6"; x.lineWidth = 2 * u; x.beginPath(); x.moveTo(cx - half, cy); x.lineTo(cx + half, cy); x.stroke();
+  // 법선과 각도
+  x.setLineDash([6 * u, 6 * u]); x.strokeStyle = "#888"; x.lineWidth = 1.5 * u;
+  x.beginPath(); x.moveTo(cx, cy); x.lineTo(cx, cy - 300 * u); x.stroke(); x.setLineDash([]);
+  if (S.thi > 0) {
+    x.strokeStyle = "#ffe08a"; x.lineWidth = 2 * u; x.beginPath(); x.arc(cx, cy, 70 * u, -Math.PI / 2 - th, -Math.PI / 2); x.stroke();
+  }
+  x.fillStyle = "#e6e6e6"; x.font = `600 ${22 * u}px ${FONT}`; x.textAlign = "left"; x.textBaseline = "top";
+  x.fillText(`면에 닿은 광선 ${hits}개`, 16 * u, 14 * u);
+  x.fillStyle = "#a0a0a0"; x.font = `500 ${17 * u}px ${FONT}`;
+  x.fillText(`정면일 때 ${N}개 · ${N} × cos ${S.thi}° = ${(N * Math.cos(th)).toFixed(1)}`, 16 * u, 46 * u);
+  x.textAlign = "center"; x.fillStyle = "#c8c8c8"; x.fillText("면 (넓이 A)", cx, cy + 22 * u);
+  x.textAlign = "left"; x.fillStyle = "#888"; x.fillText("법선", cx + 8 * u, cy - 296 * u);
+  $("rin").innerHTML = `E = E<sub>⊥</sub> · cos θᵢ = <b>${Math.cos(th).toFixed(3)}</b> · E<sub>⊥</sub> &nbsp;(셈: ${hits}/${N} = ${(hits / N).toFixed(3)})`;
+}
+
+// 오른쪽: 램버트 면의 세기 분포(면에 닿는 원)와 눈이 보는 면의 겉보기 크기
+function drawOut() {
+  const { x, W, H } = prep($("cout")), u = W / 600;
+  const th = S.tho * D, cx = W / 2, cy = H * 0.72, half = 90 * u, R = 200 * u;
+  x.fillStyle = "#262626"; x.fillRect(0, cy, W, H - cy);
+  // 세기 분포: I(θ) = I0 cos θ → 반지름 R인 원 (면 위에 닿아 있음)
+  x.strokeStyle = "#5fd38a"; x.lineWidth = 2 * u; x.globalAlpha = 0.9;
+  x.beginPath(); x.arc(cx, cy - R / 2, R / 2, 0, 2 * Math.PI); x.stroke(); x.globalAlpha = 1;
+  // 눈 쪽 방향의 세기
+  const ex = cx + Math.sin(th) * R * Math.cos(th), ey = cy - Math.cos(th) * R * Math.cos(th);
+  arrow(x, cx, cy, ex, ey, "#5fd38a", 4 * u);
+  // 면
+  x.fillStyle = "#d8b070"; x.fillRect(cx - half, cy, 2 * half, 12 * u);
+  x.strokeStyle = "#e6e6e6"; x.lineWidth = 2 * u; x.beginPath(); x.moveTo(cx - half, cy); x.lineTo(cx + half, cy); x.stroke();
+  // 눈과 시선 다발 (면 양 끝에서 눈 쪽으로 나란히)
+  const L = 290 * u, vx = Math.sin(th), vy = -Math.cos(th);
+  x.strokeStyle = "rgba(127,178,255,0.55)"; x.lineWidth = 1.5 * u; x.setLineDash([5 * u, 5 * u]);
+  for (const s of [-1, 1]) { x.beginPath(); x.moveTo(cx + s * half, cy); x.lineTo(cx + s * half + vx * L, cy + vy * L); x.stroke(); }
+  x.setLineDash([]);
+  // 겉보기 폭: 시선에 수직인 막대
+  const mx = cx + vx * L * 0.82, my = cy + vy * L * 0.82, pw = half * Math.cos(th);
+  x.strokeStyle = "#7fb2ff"; x.lineWidth = 5 * u;
+  x.beginPath(); x.moveTo(mx - Math.cos(th) * pw, my - Math.sin(th) * pw); x.lineTo(mx + Math.cos(th) * pw, my + Math.sin(th) * pw); x.stroke();
+  // 눈
+  const eyx = cx + vx * L * 0.98, eyy = cy + vy * L * 0.98;
+  x.fillStyle = "#7fb2ff"; x.beginPath(); x.ellipse(eyx, eyy, 16 * u, 10 * u, th, 0, 2 * Math.PI); x.fill();
+  x.fillStyle = "#141414"; x.beginPath(); x.arc(eyx, eyy, 4.5 * u, 0, 2 * Math.PI); x.fill();
+  // 글자
+  const I = Math.cos(th), A = Math.cos(th), Lr = S.tho >= 89.5 ? 1 : I / A;
+  x.font = `600 ${22 * u}px ${FONT}`; x.textAlign = "left"; x.textBaseline = "top";
+  x.fillStyle = "#5fd38a"; x.fillText(`세기 I(θₒ) = I₀ × ${I.toFixed(2)}`, 16 * u, 14 * u);
+  x.fillStyle = "#7fb2ff"; x.fillText(`보이는 면 크기 = A × ${A.toFixed(2)}`, 16 * u, 46 * u);
+  x.fillStyle = "#ffd166"; x.fillText(`보이는 밝기 = ${I.toFixed(2)} / ${A.toFixed(2)} = ${Lr.toFixed(2)}`, 16 * u, 78 * u);
+  // 보이는 밝기 칩
+  const v = Math.round(255 * Math.pow(0.55 * Lr, 1 / 2.2));
+  x.fillStyle = `rgb(${v},${Math.round(v * 0.8)},${Math.round(v * 0.5)})`; x.fillRect(W - 76 * u, 16 * u, 56 * u, 56 * u);
+  x.strokeStyle = "#555"; x.lineWidth = 1.5 * u; x.strokeRect(W - 76 * u, 16 * u, 56 * u, 56 * u);
+  $("rout").innerHTML = `L = I / (A cos θₒ) = I₀cos θₒ / (A cos θₒ) = <b>I₀ / A</b> &nbsp;(θₒ와 상관없이 일정)`;
+}
+
+function redraw() {
+  S.thi = +$("thi").value; S.tho = +$("tho").value;
+  $("thi-v").textContent = S.thi + "°"; $("tho-v").textContent = S.tho + "°";
+  drawIn(); drawOut();
+}
+for (const id of ["thi", "tho"]) $(id).addEventListener("input", redraw);
+window.addEventListener("resize", redraw);
+redraw();
+window.__demo = { set(o) { for (const [k, v] of Object.entries(o)) if ($(k)) $(k).value = v; redraw(); } };
+</script>
+</body>
+</html>
