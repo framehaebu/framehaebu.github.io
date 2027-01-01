@@ -21,6 +21,13 @@
       <pubDate>Fri, 01 Jan 2027 00:00:00 GMT</pubDate>
     </item>
     <item>
+      <title>래스터화: 삼각형을 픽셀로</title>
+      <link>https://framehaebu.github.io/s0/0-07-raster/</link>
+      <guid>https://framehaebu.github.io/s0/0-07-raster/</guid>
+      <description>에지 함수, 무게중심 좌표, 원근 보정, Z-버퍼를 픽셀 한 칸씩 따라간다.</description>
+      <pubDate>Fri, 01 Jan 2027 00:00:00 GMT</pubDate>
+    </item>
+    <item>
       <title>둠은 어떻게 평면도로 입체를 그렸나</title>
       <link>https://framehaebu.github.io/game/doom-2-5d/</link>
       <guid>https://framehaebu.github.io/game/doom-2-5d/</guid>

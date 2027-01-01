@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex, indexifembedded">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>0-7 데모: 원근 보정 보간</title>
+<style>
+  :root { --bg: #1c1c1c; --panel: #242424; --line: #3a3a3a; --text: #e6e6e6; --muted: #a0a0a0; --accent: #7fb2ff; --bad: #ff8a8a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Segoe UI", sans-serif; }
+  main { max-width: 960px; margin: 0 auto; padding: 16px 16px 48px; }
+  h1 { font-size: 20px; margin: 8px 0 4px; }
+  p { margin: 4px 0; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); margin-bottom: 10px; font-size: 14px; }
+  select, button { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+  label.inl { display: inline-flex; gap: 6px; align-items: center; }
+  input[type=range] { width: 140px; }
+  .stage { position: relative; }
+  #gl { display: block; width: 100%; aspect-ratio: 16 / 9; background: #141414; border-radius: 4px; }
+  #ov { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  @media (max-width: 600px) { #gl { aspect-ratio: 3 / 4; } }
+  .num { font-family: ui-monospace, Menlo, monospace; }
+  .err { color: var(--bad); }
+</style>
+</head>
+<body>
+<main>
+  <h1>원근 보정 보간: 화면에서 고르게 섞으면 틀리는 이유</h1>
+  <p class="muted">프레임 해부 0-7 「래스터화」 데모. 체커 무늬 판 하나(삼각형 두 개)를 GPU로 그린다. 텍스처 좌표 (u, v)를 화면 위에서 무게중심 좌표로 그냥 섞으면(화면 선형)
+    판을 기울일수록 무늬가 삼각형 대각선을 따라 꺾인다. u/w와 1/w를 섞고 나누면(원근 보정) 바르게 나온다.</p>
+
+  <div class="bar">
+    <label class="inl">보간
+      <select id="mode">
+        <option value="0">원근 보정</option>
+        <option value="1">화면 선형 (아핀)</option>
+      </select></label>
+    <label class="inl"><input id="split" type="checkbox"> 나란히 비교</label>
+    <label class="inl">기울기 <input id="tilt" type="range" min="0" max="78" step="1" value="62"><span class="num" id="tiltv"></span></label>
+    <label class="inl">판 나누기
+      <select id="sub">
+        <option value="1">1×1 (삼각형 2개)</option>
+        <option value="2">2×2 (8개)</option>
+        <option value="4">4×4 (32개)</option>
+        <option value="8">8×8 (128개)</option>
+      </select></label>
+    <label class="inl"><input id="wire" type="checkbox" checked> 삼각형 변 보기</label>
+    <label class="inl"><input id="anim" type="checkbox"> 돌리기</label>
+    <input id="t" type="hidden" value="0">
+  </div>
+
+  <div class="stage">
+    <canvas id="gl"></canvas>
+    <canvas id="ov"></canvas>
+  </div>
+  <p class="muted num" id="info"></p>
+  <p class="muted">해 볼 것: ① '나란히 비교'를 켜고 기울기를 0에서 70까지 올린다. 정면(0)에서는 두 방식이 같다. ② 화면 선형에서 '판 나누기'를 늘리면 꺾임이 줄어든다.
+    삼각형을 잘게 나눌수록 한 삼각형 안의 깊이 차이가 작아지기 때문이다(원근 보정이 없던 옛 게임기가 쓰던 방법). ③ '돌리기'를 켜면 화면 선형 쪽 무늬가 출렁인다.</p>
+  <p class="err" id="err"></p>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const cv = $("gl"), ov = $("ov");
+const gl = cv.getContext("webgl2", { antialias: true, preserveDrawingBuffer: true });
+if (!gl) $("err").textContent = "이 브라우저는 WebGL2를 지원하지 않는다.";
+
+const VS = `#version 300 es
+in vec3 aPos; in vec2 aUV; in vec3 aBar;
+uniform mat4 uMVP;
+out vec2 vUV; out vec3 vUVW; out vec3 vBar;
+void main() {
+  gl_Position = uMVP * vec4(aPos, 1.0);
+  vUV = aUV;
+  // GPU는 varying을 원근 보정해서 섞는다. uv·w와 w를 넘기고 나누면 w가 지워져 화면 선형 보간이 된다.
+  vUVW = vec3(aUV * gl_Position.w, gl_Position.w);
+  vBar = aBar;
+}`;
+const FS = `#version 300 es
+precision highp float;
+in vec2 vUV; in vec3 vUVW; in vec3 vBar;
+uniform int uMode; uniform bool uWire;
+out vec4 o;
+vec3 toS(vec3 c) { return mix(12.92 * c, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
+void main() {
+  vec2 uv = uMode == 0 ? vUV : vUVW.xy / vUVW.z;
+  vec2 g = uv * 8.0;
+  vec2 f = fwidth(g);
+  // 체커 (경계를 fwidth로 살짝 흐려 계단을 줄인다)
+  vec2 s = smoothstep(-f, f, abs(fract(g) - 0.5) - 0.25) * 2.0 - 1.0;
+  float chk = 0.5 + 0.5 * s.x * s.y;
+  vec3 c = mix(vec3(0.06), vec3(0.62), chk);
+  // u 방향 띠와 v 방향 띠: 직선이어야 할 선
+  float lu = abs(uv.x - 0.5) / fwidth(uv.x), lv = abs(uv.y - 0.5) / fwidth(uv.y);
+  c = mix(vec3(1.0, 0.45, 0.15), c, smoothstep(1.5, 3.0, lu));
+  c = mix(vec3(0.25, 0.55, 1.0), c, smoothstep(1.5, 3.0, lv));
+  float ld = abs(uv.x - uv.y) / fwidth(uv.x - uv.y);
+  c = mix(vec3(0.95, 0.85, 0.3), c, smoothstep(1.5, 3.0, ld));
+  if (uWire) {
+    vec3 d = vBar / fwidth(vBar);
+    float e = min(d.x, min(d.y, d.z));
+    c = mix(vec3(0.9), c, smoothstep(0.4, 1.4, e));
+  }
+  o = vec4(toS(c * c), 1.0);
+}`;
+function sh(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+let prog, U = {}, vao, buf, nVerts = 0;
+try {
+  prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  for (const n of ["uMVP", "uMode", "uWire"]) U[n] = gl.getUniformLocation(prog, n);
+  vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  const st = 8 * 4;
+  for (const [name, n, offs] of [["aPos", 3, 0], ["aUV", 2, 3], ["aBar", 3, 5]]) {
+    const l = gl.getAttribLocation(prog, name); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, n, gl.FLOAT, false, st, offs * 4);
+  }
+} catch (e) { $("err").textContent = "셰이더 오류: " + e.message; console.error(e); }
+
+// 판: [-1,1]² (xy 평면), N×N 칸, 칸마다 삼각형 2개. 꼭짓점마다 무게중심 표시용 (1,0,0)/(0,1,0)/(0,0,1)
+function buildMesh(N) {
+  const d = [];
+  const P = (i, j) => [-1 + 2 * i / N, -1 + 2 * j / N, 0, i / N, j / N];
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const a = P(i, j), b = P(i + 1, j), c = P(i + 1, j + 1), e = P(i, j + 1);
+    for (const tri of [[a, b, c], [a, c, e]]) tri.forEach((v, k) => d.push(...v, k === 0 ? 1 : 0, k === 1 ? 1 : 0, k === 2 ? 1 : 0));
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(d), gl.STATIC_DRAW);
+  nVerts = d.length / 8;
+}
+
+// ---------- 행렬 (열 우선, WebGL 관례) ----------
+const mul = (A, B) => { const C = new Array(16).fill(0); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) for (let k = 0; k < 4; k++) C[j * 4 + i] += A[k * 4 + i] * B[j * 4 + k]; return C; };
+const persp = (fovy, asp, n, f) => { const t = 1 / Math.tan(fovy / 2); return [t / asp, 0, 0, 0, 0, t, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, 2 * f * n / (n - f), 0]; };
+const rotX = a => { const c = Math.cos(a), s = Math.sin(a); return [1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1]; };
+const rotY = a => { const c = Math.cos(a), s = Math.sin(a); return [c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1]; };
+const trans = (x, y, z) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
+
+const S = { mode: 0, split: false, tilt: 62, sub: 1, wire: true, anim: false, t: 0 };
+let curSub = 0;
+
+function drawView(x, y, w, h, mode) {
+  gl.viewport(x, y, w, h); gl.scissor(x, y, w, h);
+  gl.clearColor(0.078, 0.078, 0.078, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  const asp = w / h;
+  // 판 아래쪽이 카메라 가까이 오도록 x축으로 눕힌다. 좁은 화면에서는 판 폭이 다 들어오도록 멀리 둔다.
+  const dist = Math.max(3.1, 3.1 / asp);
+  const M = mul(rotX(-S.tilt * Math.PI / 180), rotY(0.35 * Math.sin(S.t * 0.9) * (S.anim || S.t > 0 ? 1 : 0)));
+  const MVP = mul(persp(50 * Math.PI / 180, asp, 0.1, 50), mul(trans(0, 0.05, -dist), M));
+  gl.uniformMatrix4fv(U.uMVP, false, MVP);
+  gl.uniform1i(U.uMode, mode); gl.uniform1i(U.uWire, S.wire);
+  gl.drawArrays(gl.TRIANGLES, 0, nVerts);
+}
+
+function redraw() {
+  if (!prog) return;
+  const dpr = window.devicePixelRatio || 1, W = Math.round(cv.clientWidth * dpr), H = Math.round(cv.clientHeight * dpr);
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; ov.width = W; ov.height = H; }
+  if (curSub !== S.sub) { buildMesh(S.sub); curSub = S.sub; }
+  gl.useProgram(prog); gl.bindVertexArray(vao);
+  gl.enable(gl.DEPTH_TEST); gl.enable(gl.SCISSOR_TEST);
+  const x = ov.getContext("2d"); x.clearRect(0, 0, W, H);
+  const fs = Math.max(13, Math.min(W, H) / 26);
+  const tag = (s, px, py, col) => {
+    x.font = `700 ${fs}px -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif`; x.textAlign = "center"; x.textBaseline = "middle";
+    const w = x.measureText(s).width; x.fillStyle = "rgba(16,16,16,0.85)"; x.fillRect(px - w / 2 - fs * 0.5, py - fs * 0.8, w + fs, fs * 1.6);
+    x.fillStyle = col; x.fillText(s, px, py);
+  };
+  const names = ["원근 보정", "화면 선형 (아핀)"], cols = ["#5fd38a", "#ff8a8a"];
+  if (S.split) {
+    const port = H > W;
+    if (port) { drawView(0, Math.floor(H / 2), W, H - Math.floor(H / 2), 1); drawView(0, 0, W, Math.floor(H / 2), 0); }
+    else { drawView(0, 0, Math.floor(W / 2), H, 1); drawView(Math.floor(W / 2), 0, W - Math.floor(W / 2), H, 0); }
+    x.fillStyle = "#3a3a3a"; port ? x.fillRect(0, H / 2 - 1, W, 2) : x.fillRect(W / 2 - 1, 0, 2, H);
+    if (port) { tag(names[1], W / 2, fs * 1.4, cols[1]); tag(names[0], W / 2, H / 2 + fs * 1.4, cols[0]); }
+    else { tag(names[1], W / 4, fs * 1.4, cols[1]); tag(names[0], 3 * W / 4, fs * 1.4, cols[0]); }
+  } else {
+    drawView(0, 0, W, H, S.mode);
+    tag(names[S.mode], W / 2, fs * 1.4, cols[S.mode]);
+  }
+  gl.disable(gl.SCISSOR_TEST);
+  $("info").textContent = `기울기 ${S.tilt}° · 삼각형 ${nVerts / 3}개 · 주황 선은 u = 0.5, 파란 선은 v = 0.5, 노란 선은 u = v로 두 삼각형이 맞닿은 대각선과 겹친다 (판 위에서는 모두 곧은 선)`;
+}
+
+function readUI() {
+  S.mode = +$("mode").value; S.split = $("split").checked; S.tilt = +$("tilt").value; S.sub = +$("sub").value;
+  S.wire = $("wire").checked; S.anim = $("anim").checked; S.t = +$("t").value;
+  $("tiltv").textContent = S.tilt + "°";
+}
+for (const id of ["mode", "split", "tilt", "sub", "wire"]) $(id).addEventListener("input", () => { readUI(); redraw(); });
+let raf = 0, t0 = 0;
+$("anim").addEventListener("input", () => {
+  readUI();
+  if (S.anim && !raf) { t0 = performance.now() - S.t * 1000; const tick = now => { if (!S.anim) { raf = 0; return; } $("t").value = (now - t0) / 1000; readUI(); redraw(); raf = requestAnimationFrame(tick); }; raf = requestAnimationFrame(tick); }
+  redraw();
+});
+window.addEventListener("resize", redraw);
+readUI(); redraw();
+
+// 녹화(render-video.mjs)와 자동 점검용: __demo.set({mode, split, tilt, sub, wire, t})
+window.__demo = {
+  set(o) {
+    for (const [k, v] of Object.entries(o)) { const e = $(k); if (!e) continue; if (e.type === "checkbox") e.checked = !!v; else e.value = v; }
+    readUI(); redraw();
+  },
+};
+</script>
+</body>
+</html>
