@@ -14,6 +14,13 @@
       <pubDate>Fri, 01 Jan 2027 00:00:00 GMT</pubDate>
     </item>
     <item>
+      <title>샘플링과 앨리어싱: 픽셀은 점이 아니다</title>
+      <link>https://framehaebu.github.io/s0/0-06-sampling/</link>
+      <guid>https://framehaebu.github.io/s0/0-06-sampling/</guid>
+      <description>계단 현상과 모아레가 생기는 이유, 그리고 SSAA, MSAA, TAA가 줄이는 방법.</description>
+      <pubDate>Fri, 01 Jan 2027 00:00:00 GMT</pubDate>
+    </item>
+    <item>
       <title>둠은 어떻게 평면도로 입체를 그렸나</title>
       <link>https://framehaebu.github.io/game/doom-2-5d/</link>
       <guid>https://framehaebu.github.io/game/doom-2-5d/</guid>

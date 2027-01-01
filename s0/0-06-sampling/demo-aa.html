@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex, indexifembedded">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>0-6 데모: 픽셀당 샘플 수와 샘플 패턴</title>
+<style>
+  :root { --bg: #1c1c1c; --panel: #242424; --line: #3a3a3a; --text: #e6e6e6; --muted: #a0a0a0; --accent: #7fb2ff; --bad: #ff8a8a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Segoe UI", sans-serif; }
+  main { max-width: 960px; margin: 0 auto; padding: 16px 16px 48px; }
+  h1 { font-size: 20px; margin: 8px 0 4px; }
+  p { margin: 4px 0; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); margin-bottom: 10px; font-size: 14px; }
+  select, button { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+  label.inl { display: inline-flex; gap: 6px; align-items: center; }
+  input[type=range] { width: 120px; }
+  .stage { position: relative; }
+  #gl { display: block; width: 100%; aspect-ratio: 16 / 9; background: #141414; border-radius: 4px; image-rendering: pixelated; }
+  #ov { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  @media (max-width: 600px) { #gl { aspect-ratio: 3 / 4; } }
+  .num { font-family: ui-monospace, Menlo, monospace; }
+  .err { color: var(--bad); }
+</style>
+</head>
+<body>
+<main>
+  <h1>픽셀당 샘플 수와 샘플 패턴</h1>
+  <p class="muted">프레임 해부 0-6 「샘플링과 앨리어싱」 데모. 장면은 수식으로 정의된 연속 이미지다. WebGL2 프래그먼트 셰이더가 픽셀마다 샘플 위치를 정하고,
+    그 위치에서 장면을 재서 평균(상자 필터)을 낸다. 픽셀을 크게 키워서 그리므로 계단과 모아레가 잘 보인다.</p>
+
+  <div class="bar">
+    <label class="inl">장면
+      <select id="scene">
+        <option value="0">체커보드 바닥</option>
+        <option value="1">지멘스 별</option>
+        <option value="2">얇은 선과 기울어진 변</option>
+      </select></label>
+    <label class="inl">픽셀당 샘플
+      <select id="n">
+        <option value="1">1개</option>
+        <option value="2" selected>4개 (2×2)</option>
+        <option value="4">16개 (4×4)</option>
+        <option value="8">64개 (8×8)</option>
+        <option value="16">256개 (16×16)</option>
+      </select></label>
+    <label class="inl">패턴
+      <select id="pat">
+        <option value="0">규칙 격자</option>
+        <option value="1">무작위</option>
+        <option value="2" selected>지터 (층화)</option>
+        <option value="3">회전 격자</option>
+      </select></label>
+    <label class="inl">픽셀 크기 <input id="pix" type="range" min="1" max="16" step="1" value="6"><span class="num" id="pixv">6</span></label>
+    <label class="inl"><input id="split" type="checkbox" checked> 왼쪽은 샘플 1개</label>
+    <label class="inl"><input id="lin" type="checkbox" checked> 선형 값으로 평균</label>
+    <label class="inl"><input id="anim" type="checkbox"> 움직이기</label>
+    <input id="t" type="hidden" value="0">
+  </div>
+
+  <div class="stage">
+    <canvas id="gl"></canvas>
+    <canvas id="ov"></canvas>
+  </div>
+  <p class="muted" id="info"></p>
+  <p class="muted">해 볼 것: ① 체커보드에서 샘플 1개 → 16개로 늘리며 먼 바닥의 모아레를 본다. ② 샘플 수를 4개로 두고 패턴만 바꾼다. 규칙 격자는 거의 수평인 변에서 단계가 적고,
+    무작위는 뭉친 곳이 생기고, 지터는 고르다. ③ '움직이기'를 켜고 샘플 1개와 16개의 깜빡임을 비교한다. ④ 지멘스 별에서 '선형 값으로 평균'을 끄면 가운데 회색이 어두워지고 흰 바큇살이 가늘어 보인다(0-1편).</p>
+  <p class="err" id="err"></p>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const cv = $("gl"), ov = $("ov");
+const gl = cv.getContext("webgl2", { antialias: false, preserveDrawingBuffer: true });
+if (!gl) $("err").textContent = "이 브라우저는 WebGL2를 지원하지 않는다.";
+
+const VS = `#version 300 es
+in vec2 aPos; out vec2 vUv;
+void main() { vUv = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0.0, 1.0); }`;
+
+// 장면을 저해상도 텍스처에 그린다. 픽셀 하나 = gl_FragCoord 한 칸.
+const FS_SCENE = `#version 300 es
+precision highp float; precision highp int;
+uniform vec2 uRes;        // 저해상도 크기(픽셀)
+uniform int uN;           // 한 변의 샘플 수 (샘플 수 = uN*uN)
+uniform int uPat;         // 0 격자, 1 무작위, 2 지터, 3 회전 격자
+uniform int uScene;
+uniform float uT;
+uniform int uSplit;       // 1이면 화면 절반은 픽셀 중심 샘플 1개
+uniform vec2 uCut;        // 나누는 위치(저해상도 픽셀 단위). 화면 가운데와 맞춘다
+uniform int uLin;
+out vec4 o;
+
+uint hash(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }
+float rnd(uint s) { return float(hash(s) >> 8) / 16777216.0; }
+
+float srgbToLin(float c) { return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); }
+float linToSrgb(float c) { c = clamp(c, 0.0, 1.0); return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1.0 / 2.4) - 0.055; }
+vec3 toS(vec3 c) { return vec3(linToSrgb(c.r), linToSrgb(c.g), linToSrgb(c.b)); }
+vec3 toL(vec3 c) { return vec3(srgbToLin(c.r), srgbToLin(c.g), srgbToLin(c.b)); }
+
+const float PI = 3.14159265;
+// 연속 장면: 화면 좌표 q (세로 -1..1, 가로는 비율만큼) → 선형 색
+vec3 scene(vec2 q) {
+  if (uScene == 0) {
+    // 체커보드 바닥. 카메라는 높이 1, 조금 아래를 본다. 시간에 따라 앞으로 가며 살짝 돈다.
+    float yaw = 0.25 + 0.08 * sin(uT * 0.4);
+    vec3 d = normalize(vec3(q.x, q.y - 0.05, -1.6));
+    float cp = cos(-0.22), sp = sin(-0.22);
+    d = vec3(d.x, d.y * cp - d.z * sp, d.y * sp + d.z * cp);
+    float cy = cos(yaw), sy = sin(yaw);
+    d = vec3(d.x * cy + d.z * sy, d.y, -d.x * sy + d.z * cy);
+    if (d.y >= -1e-4) {
+      float k = clamp(d.y * 3.0, 0.0, 1.0);
+      return mix(vec3(0.55, 0.62, 0.75), vec3(0.12, 0.2, 0.42), k);
+    }
+    vec3 o = vec3(0.0, 1.0, -uT * 1.2);
+    vec3 p = o + d * (-1.0 / d.y);
+    float c = mod(floor(p.x) + floor(p.z), 2.0);
+    return c > 0.5 ? vec3(0.85) : vec3(0.03, 0.03, 0.035);
+  } else if (uScene == 1) {
+    // 지멘스 별: 바큇살 36쌍
+    float r = length(q);
+    if (r > 0.92) return vec3(0.18);
+    float a = atan(q.y, q.x) + uT * 0.15;
+    return sin(36.0 * a) > 0.0 ? vec3(0.9) : vec3(0.02);
+  } else {
+    // 얇은 선(픽셀보다 얇을 수 있다)과 거의 수평인 변을 가진 삼각형
+    vec3 col = vec3(0.04);
+    float ang = 0.05 + uT * 0.05;
+    vec2 n = vec2(-sin(ang), cos(ang));
+    // 기울어진 큰 판: 변이 수평에서 ang만큼 기울었다
+    if (dot(q - vec2(0.0, -0.15), n) < 0.0 && q.x > -1.6 && q.x < 1.6) col = vec3(0.85, 0.55, 0.2);
+    // 얇은 선 다섯 개: 두께 0.004 ~ 0.03
+    for (int i = 0; i < 5; i++) {
+      float w = 0.004 * pow(1.7, float(i));
+      float th = -0.35 + 0.07 * float(i) + uT * 0.02;   // 선의 법선 방향. 선 자체는 수직에서 20° 안팎 기운다
+      vec2 m = vec2(cos(th), sin(th));
+      vec2 c = vec2(-1.1 + 0.5 * float(i), 0.4);
+      if (abs(dot(q - c, m)) < w * 0.5 && abs(dot(q - c, vec2(-m.y, m.x))) < 0.4) col = vec3(0.92);
+    }
+    return col;
+  }
+}
+
+vec2 samplePos(int i, int j, int n, uint seed) {
+  float fn = float(n);
+  if (uPat == 0) return (vec2(i, j) + 0.5) / fn;
+  if (uPat == 1) return vec2(rnd(seed * 2u), rnd(seed * 2u + 1u));
+  if (uPat == 2) return (vec2(i, j) + vec2(rnd(seed * 2u), rnd(seed * 2u + 1u))) / fn;
+  // 회전 격자(n-rooks 꼴): 가로·세로 어느 방향으로 봐도 n*n개의 서로 다른 위치. 2×2이면 RGSS 배치와 같다.
+  return vec2((float(i) + (float(n - 1 - j) + 0.5) / fn) / fn, (float(j) + (float(i) + 0.5) / fn) / fn);
+}
+
+void main() {
+  vec2 px = floor(gl_FragCoord.xy);
+  bool portrait = uRes.y > uRes.x;
+  bool single = uSplit == 1 && (portrait ? gl_FragCoord.y > uCut.y : gl_FragCoord.x < uCut.x);
+  int n = single ? 1 : uN;
+  bool center = single;
+  // 세로 화면을 위아래로 나눌 때는 두 칸에 같은 장면을 그린다(같은 곳을 비교하려고)
+  vec2 ctr = uCut; float scl = min(uCut.x, uCut.y);
+  if (portrait && uSplit == 1) { ctr = vec2(uCut.x, single ? uCut.y * 1.5 : uCut.y * 0.5); scl = min(uCut.x, uCut.y * 0.5); }
+  vec3 acc = vec3(0.0);
+  uint base = (uint(px.x) * 73856093u) ^ (uint(px.y) * 19349663u);
+  for (int j = 0; j < 16; j++) {
+    if (j >= n) break;
+    for (int i = 0; i < 16; i++) {
+      if (i >= n) break;
+      vec2 off = center ? vec2(0.5) : samplePos(i, j, n, hash(base + uint(j * 16 + i) * 2654435761u));
+      vec2 q = ((px + off) - ctr) / scl;
+      vec3 c = scene(q);
+      acc += uLin == 1 ? c : toS(c);
+    }
+  }
+  acc /= float(n * n);
+  o = vec4(uLin == 1 ? toS(acc) : acc, 1.0);
+}`;
+
+const FS_BLIT = `#version 300 es
+precision highp float;
+uniform sampler2D uTex; in vec2 vUv; out vec4 o;
+void main() { o = texture(uTex, vUv); }`;
+
+function compile(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+function program(fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, VS)); gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+  gl.bindAttribLocation(p, 0, "aPos"); gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(p, i); u[a.name] = gl.getUniformLocation(p, a.name); }
+  return { p, u };
+}
+
+let progScene, progBlit, tex, fbo, lowW = 0, lowH = 0;
+try {
+  progScene = program(FS_SCENE); progBlit = program(FS_BLIT);
+  const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  tex = gl.createTexture(); fbo = gl.createFramebuffer();
+} catch (e) { $("err").textContent = "셰이더 오류: " + e.message; }
+
+function ensureTarget(w, h) {
+  if (w === lowW && h === lowH) return;
+  lowW = w; lowH = h;
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+}
+
+const PAT_NAMES = ["규칙 격자", "무작위", "지터", "회전 격자"];
+// 그림용 샘플 위치(셰이더와 같은 규칙. 무작위 값은 예시)
+function patternJS(n, pat, seed = 7) {
+  let s = seed; const r = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  const out = [];
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    if (pat === 0) out.push([(i + 0.5) / n, (j + 0.5) / n]);
+    else if (pat === 1) out.push([r(), r()]);
+    else if (pat === 2) out.push([(i + r()) / n, (j + r()) / n]);
+    else out.push([(i + (n - 1 - j + 0.5) / n) / n, (j + (i + 0.5) / n) / n]);
+  }
+  return out;
+}
+
+function drawOverlay(W, H, n, pat, split, portrait) {
+  const x = ov.getContext("2d");
+  ov.width = W; ov.height = H;
+  x.clearRect(0, 0, W, H);
+  const k = Math.min(W, H) / 540;            // 글자 크기 단위
+  const label = (str, px, py, align) => {
+    x.font = `600 ${Math.round(15 * k)}px -apple-system, "Apple SD Gothic Neo", sans-serif`;
+    const w = x.measureText(str).width, pad = 7 * k, h = 24 * k;
+    const lx = align === "right" ? px - w - 2 * pad : px;
+    x.fillStyle = "rgba(20,20,20,0.82)"; x.fillRect(lx, py, w + 2 * pad, h);
+    x.fillStyle = "#e6e6e6"; x.textBaseline = "middle"; x.fillText(str, lx + pad, py + h / 2);
+  };
+  const desc = n === 1 ? "샘플 1개 (픽셀 중심)" : `샘플 ${n * n}개 · ${PAT_NAMES[pat]}`;
+  if (split) {
+    x.strokeStyle = "rgba(255,255,255,0.75)"; x.lineWidth = Math.max(2, 2 * k);
+    x.beginPath();
+    if (portrait) { x.moveTo(0, H / 2); x.lineTo(W, H / 2); } else { x.moveTo(W / 2, 0); x.lineTo(W / 2, H); }
+    x.stroke();
+    label("샘플 1개 (픽셀 중심)", 10 * k, 10 * k);
+    if (portrait) label(desc, 10 * k, H / 2 + 10 * k); else label(desc, W - 10 * k, 10 * k, "right");
+  } else label(desc, 10 * k, 10 * k);
+  // 오른쪽 아래(세로면 아래쪽 가운데): 픽셀 하나 확대와 샘플 위치
+  const S = 120 * k, m = 12 * k;
+  const bx = portrait ? (W - S) / 2 : W - S - m, by = H - S - m - 22 * k;
+  x.fillStyle = "rgba(20,20,20,0.88)"; x.fillRect(bx - 8 * k, by - 8 * k, S + 16 * k, S + 38 * k);
+  x.strokeStyle = "#8a8a8a"; x.lineWidth = Math.max(1, 1.5 * k); x.strokeRect(bx, by, S, S);
+  if (n > 1 && (pat === 2 || pat === 0)) {
+    x.strokeStyle = "rgba(255,255,255,0.18)"; x.lineWidth = 1;
+    for (let i = 1; i < n; i++) { x.beginPath(); x.moveTo(bx + S * i / n, by); x.lineTo(bx + S * i / n, by + S); x.moveTo(bx, by + S * i / n); x.lineTo(bx + S, by + S * i / n); x.stroke(); }
+  }
+  const pts = n === 1 ? [[0.5, 0.5]] : patternJS(n, pat);
+  x.fillStyle = "#ffd166";
+  const r = Math.max(1.5, Math.min(5 * k, S / n * 0.18));
+  for (const [u, v] of pts) { x.beginPath(); x.arc(bx + u * S, by + (1 - v) * S, r, 0, 7); x.fill(); }
+  x.font = `${Math.round(12 * k)}px -apple-system, "Apple SD Gothic Neo", sans-serif`;
+  x.fillStyle = "#c8c8c8"; x.textBaseline = "top"; x.textAlign = "center";
+  x.fillText("픽셀 하나의 샘플 위치", bx + S / 2, by + S + 6 * k); x.textAlign = "left";
+}
+
+function redraw() {
+  if (!progScene) return;
+  const dpr = window.devicePixelRatio || 1;
+  const W = Math.max(2, Math.round(cv.clientWidth * dpr)), H = Math.max(2, Math.round(cv.clientHeight * dpr));
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  const pix = +$("pix").value * dpr;
+  const w = Math.max(2, Math.ceil(W / pix)), h = Math.max(2, Math.ceil(H / pix));
+  ensureTarget(w, h);
+  const n = +$("n").value, pat = +$("pat").value, split = $("split").checked, portrait = H > W;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, w, h);
+  gl.useProgram(progScene.p);
+  const u = progScene.u;
+  gl.uniform2f(u.uRes, w, h); gl.uniform1i(u.uN, n); gl.uniform1i(u.uPat, pat); gl.uniform1i(u.uScene, +$("scene").value);
+  gl.uniform1f(u.uT, +$("t").value); gl.uniform1i(u.uSplit, split ? 1 : 0); gl.uniform2f(u.uCut, W / 2 / pix, H / 2 / pix); gl.uniform1i(u.uLin, $("lin").checked ? 1 : 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  // 저해상도 그림을 화면에 맞춰 늘린다. 화면 칸 수가 정수배가 되도록 텍스처 일부만 쓴다.
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, w * pix, h * pix);   // 가장자리 몇 픽셀은 화면 밖으로 잘린다
+  gl.useProgram(progBlit.p);
+  gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(progBlit.u.uTex, 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.viewport(0, 0, W, H);
+  drawOverlay(W, H, n, pat, split, portrait);
+  $("pixv").textContent = $("pix").value;
+  const evals = w * h * (split ? (n * n + 1) / 2 : n * n);
+  $("info").textContent = `저해상도 ${w}×${h} 픽셀 · 픽셀당 샘플 ${n * n}개 · 한 장에 장면을 약 ${Math.round(evals).toLocaleString("ko-KR")}번 계산`;
+}
+
+let playing = false, last = 0;
+function tick(now) {
+  if (!$("anim").checked) { playing = false; return; }
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  $("t").value = (+$("t").value + dt).toFixed(4);
+  redraw(); requestAnimationFrame(tick);
+}
+for (const id of ["scene", "n", "pat", "pix", "split", "lin"]) $(id).addEventListener("input", redraw);
+$("anim").addEventListener("change", () => { if ($("anim").checked && !playing) { playing = true; last = performance.now(); requestAnimationFrame(tick); } });
+window.addEventListener("resize", redraw);
+redraw();
+
+// 녹화(render-video.mjs)와 자동 점검용: __demo.set({scene, n, pat, pix, split, lin, t})
+window.__demo = {
+  set(o) {
+    for (const [k, v] of Object.entries(o)) { const e = $(k); if (!e) continue; if (e.type === "checkbox") e.checked = !!v; else e.value = v; }
+    redraw();
+  },
+};
+</script>
+</body>
+</html>

@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex, indexifembedded">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>0-6 데모: 사인파를 점으로 재면</title>
+<style>
+  :root { --bg: #1c1c1c; --panel: #242424; --line: #3a3a3a; --text: #e6e6e6; --muted: #a0a0a0; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Segoe UI", sans-serif; }
+  main { max-width: 960px; margin: 0 auto; padding: 16px 16px 48px; }
+  h1 { font-size: 20px; margin: 8px 0 4px; }
+  p { margin: 4px 0; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); margin-bottom: 10px; font-size: 14px; }
+  select { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; }
+  label.inl { display: inline-flex; gap: 6px; align-items: center; }
+  input[type=range] { width: 160px; }
+  .num { font-family: ui-monospace, Menlo, monospace; min-width: 3.2em; display: inline-block; }
+  #sig { display: block; width: 100%; aspect-ratio: 16 / 9; background: #141414; border-radius: 4px; }
+  @media (max-width: 600px) { #sig { aspect-ratio: 4 / 5; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>사인파를 점으로 재면</h1>
+  <p class="muted">프레임 해부 0-6 「샘플링과 앨리어싱」 데모. 위는 연속 신호(회색)와 그 신호를 일정한 간격으로 잰 점(노랑),
+    그리고 점들만 보고 다시 그린 곡선(파랑)이다. 아래 수직선은 주파수 축이다. 선과 숫자만 그리는 설명 그림이라 Canvas 2D로 만들었다.</p>
+  <div class="bar">
+    <label class="inl">신호 주파수 <input id="f" type="range" min="0.5" max="24" step="0.1" value="3"><span class="num" id="fv"></span></label>
+    <label class="inl">샘플률 <input id="fs" type="range" min="4" max="24" step="1" value="10"><span class="num" id="fsv"></span></label>
+    <label class="inl">샘플 위치
+      <select id="mode"><option value="0">규칙</option><option value="1">지터</option></select></label>
+  </div>
+  <canvas id="sig"></canvas>
+  <p class="muted">해 볼 것: 샘플률을 10에 두고 신호 주파수를 3 → 12로 올린다. 5(샘플률의 절반)를 넘는 순간부터 파란 곡선이 다시 느려진다. 12에서는 주파수 2짜리 파동처럼 보인다.
+    샘플 위치를 '지터'로 바꾸면 점들이 한 파동으로 이어지지 않고 흩어진다. 가짜 파동이 노이즈로 바뀐 것이다.</p>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const cv = $("sig");
+const C = { bg: "#141414", grid: "#262626", axis: "#565656", text: "#e6e6e6", muted: "#a0a0a0", sig: "#8a8a8a", smp: "#ffd166", rec: "#7fb2ff", bad: "#ff6b6b", good: "#5fd38a" };
+const SANS = '-apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
+const X0 = 0, X1 = 2;               // 보이는 구간(초)
+const signal = (f, x) => Math.cos(2 * Math.PI * f * x + 0.6);
+function rng(seed) { let s = seed; return () => (s = (s * 16807) % 2147483647) / 2147483647; }
+const sinc = x => Math.abs(x) < 1e-9 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x);
+// 신호가 샘플률 fs에서 보이는 주파수(0..fs/2로 접힌 값)
+const alias = (f, fs) => Math.abs(f - fs * Math.round(f / fs));
+
+function draw() {
+  const dpr = window.devicePixelRatio || 1;
+  const W = Math.round(cv.clientWidth * dpr), H = Math.round(cv.clientHeight * dpr);
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  const x = cv.getContext("2d");
+  const f = +$("f").value, fs = +$("fs").value, jit = $("mode").value === "1";
+  $("fv").textContent = f.toFixed(1); $("fsv").textContent = fs;
+  const k = Math.min(W / 960, H / 540) * (H > W ? 1.5 : 1);
+  x.fillStyle = C.bg; x.fillRect(0, 0, W, H);
+  const font = (s, w = 500) => `${w} ${Math.round(s * k)}px ${SANS}`;
+
+  // 위 패널: 신호
+  const L = 40 * k, R = W - 24 * k, T = 56 * k, B = H * 0.62;
+  const px = t => L + (t - X0) / (X1 - X0) * (R - L), py = v => (T + B) / 2 - v * (B - T) * 0.42;
+  x.strokeStyle = C.grid; x.lineWidth = 1;
+  for (let t = 0; t <= 2.0001; t += 0.25) { x.beginPath(); x.moveTo(px(t), T); x.lineTo(px(t), B); x.stroke(); }
+  x.strokeStyle = C.axis; x.beginPath(); x.moveTo(L, py(0)); x.lineTo(R, py(0)); x.stroke();
+  // 연속 신호
+  x.strokeStyle = C.sig; x.lineWidth = 1.6 * k; x.beginPath();
+  const N = Math.round((R - L) / (dpr * 0.5));
+  for (let i = 0; i <= N; i++) { const t = X0 + (X1 - X0) * i / N; const X = px(t), Y = py(signal(f, t)); i ? x.lineTo(X, Y) : x.moveTo(X, Y); }
+  x.stroke();
+  // 샘플 (보이는 구간 밖으로도 넉넉히 뽑아 재구성에 쓴다)
+  const r = rng(12345), smp = [];
+  for (let n = Math.floor((X0 - 3) * fs); n <= Math.ceil((X1 + 3) * fs); n++) {
+    const t = (n + (jit ? r() : 0.5)) / fs;
+    smp.push([t, signal(f, t)]);
+  }
+  // 재구성: 규칙 샘플이면 sinc 보간(샤논의 공식), 지터면 점을 선으로 잇기만 한다
+  x.strokeStyle = C.rec; x.lineWidth = 3 * k; x.beginPath();
+  if (!jit) {
+    for (let i = 0; i <= N; i++) {
+      const t = X0 + (X1 - X0) * i / N; let v = 0;
+      for (const [ts, vs] of smp) v += vs * sinc((t - ts) * fs);
+      const X = px(t), Y = py(v); i ? x.lineTo(X, Y) : x.moveTo(X, Y);
+    }
+  } else {
+    let first = true;
+    for (const [t, v] of smp) { if (t < X0 || t > X1) continue; const X = px(t), Y = py(v); first ? x.moveTo(X, Y) : x.lineTo(X, Y); first = false; }
+  }
+  x.stroke();
+  x.fillStyle = C.smp;
+  for (const [t, v] of smp) { if (t < X0 || t > X1) continue; x.beginPath(); x.arc(px(t), py(v), 5.5 * k, 0, 7); x.fill(); }
+  // 범례
+  x.font = font(15); x.textBaseline = "middle";
+  const leg = [[C.sig, "연속 신호"], [C.smp, "샘플"], [C.rec, jit ? "샘플을 이은 선" : "샘플로 다시 그린 신호"]];
+  let lx = L;
+  for (const [c, s] of leg) { x.fillStyle = c; x.fillRect(lx, 26 * k, 14 * k, 6 * k); x.fillStyle = C.text; x.fillText(s, lx + 20 * k, 29 * k); lx += x.measureText(s).width + 48 * k; }
+
+  // 아래 패널: 주파수 축
+  const fL = L, fR = R, fy = H * 0.8, fmax = 24;
+  const fx = v => fL + v / fmax * (fR - fL);
+  const ny = fs / 2, fa = alias(f, fs), over = f > ny + 1e-9;
+  x.fillStyle = "rgba(95,211,138,0.12)"; x.fillRect(fx(0), fy - 26 * k, fx(ny) - fx(0), 52 * k);
+  x.strokeStyle = C.axis; x.lineWidth = 1.5 * k; x.beginPath(); x.moveTo(fL, fy); x.lineTo(fR, fy); x.stroke();
+  x.fillStyle = C.muted; x.font = font(13); x.textAlign = "center"; x.textBaseline = "top";
+  for (let v = 0; v <= fmax; v += 2) { x.fillRect(fx(v) - 0.5, fy - 4 * k, 1, 8 * k); x.fillText(String(v), fx(v), fy + 30 * k); }
+  x.strokeStyle = C.good; x.setLineDash([6 * k, 5 * k]); x.beginPath(); x.moveTo(fx(ny), fy - 34 * k); x.lineTo(fx(ny), fy + 26 * k); x.stroke(); x.setLineDash([]);
+  x.fillStyle = C.good; x.textBaseline = "bottom"; x.fillText(`샘플률의 절반 ${ny}`, fx(ny), fy - 36 * k);
+  // 신호와 보이는 주파수 표시
+  const mark = (v, col, txt, up) => {
+    x.fillStyle = col; x.beginPath(); x.arc(fx(v), fy, 8 * k, 0, 7); x.fill();
+    x.font = font(14, 600); x.textBaseline = up ? "bottom" : "top"; x.fillText(txt, fx(v), up ? fy - 12 * k : fy + 50 * k);
+  };
+  if (over && !jit) {
+    x.strokeStyle = C.bad; x.lineWidth = 2 * k; x.beginPath();
+    x.moveTo(fx(f), fy); x.quadraticCurveTo((fx(f) + fx(fa)) / 2, fy - 70 * k, fx(fa), fy); x.stroke();
+  }
+  mark(f, over ? C.bad : C.sig, `신호 ${f.toFixed(1)}`, false);
+  if (!jit) mark(fa, C.rec, `보이는 주파수 ${fa.toFixed(1)}`, true);
+  x.textAlign = "left"; x.textBaseline = "middle"; x.font = font(16, 600);
+  const msg = jit ? (over ? "지터: 가짜 파동 대신 흩어진 점(노이즈)" : "지터: 신호가 느리면 점이 곡선 위에 고르게 놓인다")
+    : over ? `앨리어싱: 주파수 ${f.toFixed(1)}이 ${fa.toFixed(1)}로 보인다` : "샘플률의 절반 아래: 점만으로 원래 신호를 되살릴 수 있다";
+  x.fillStyle = over ? C.bad : C.good; x.fillText(msg, L, H - 18 * k);
+}
+for (const id of ["f", "fs", "mode"]) $(id).addEventListener("input", draw);
+window.addEventListener("resize", draw);
+draw();
+window.__demo = { set(o) { for (const [k, v] of Object.entries(o)) { const e = $(k); if (e) e.value = v; } draw(); } };
+</script>
+</body>
+</html>
